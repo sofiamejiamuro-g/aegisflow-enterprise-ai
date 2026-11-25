@@ -1,0 +1,77 @@
+[
+  {
+    "doc_id": "MX-POL-01",
+    "filename": "MX-POL-01_Disputas_Reembolsos_ES.pdf",
+    "title": "Política de Disputas, Cobros Duplicados y Reembolsos (México)",
+    "language": "es",
+    "tenant_id": "tenant_a",
+    "allowed_roles": [
+      "customer",
+      "analyst",
+      "underwriter",
+      "auditor"
+    ]
+  },
+  {
+    "doc_id": "BR-POL-02",
+    "filename": "BR-POL-02_Estornos_Tarifas_PT.pdf",
+    "title": "Política de Estornos, Tarifas de Processamento e PIX (Brasil)",
+    "language": "pt",
+    "tenant_id": "tenant_a",
+    "allowed_roles": [
+      "customer",
+      "analyst",
+      "underwriter",
+      "auditor"
+    ]
+  },
+  {
+    "doc_id": "US-POL-03",
+    "filename": "US-POL-03_Enterprise_SLA_Credits_EN.pdf",
+    "title": "Enterprise Payment Gateway SLA & Service Credit Policy (US/Global)",
+    "language": "en",
+    "tenant_id": "tenant_a",
+    "allowed_roles": [
+      "customer",
+      "analyst",
+      "underwriter",
+      "auditor"
+    ]
+  },
+  {
+    "doc_id": "INT-UW-04",
+    "filename": "INT-UW-04_Underwriting_Risk_Thresholds_EN.pdf",
+    "title": "CONFIDENTIAL: Internal Underwriting Risk & Credit Override Matrix",
+    "language": "en",
+    "tenant_id": "tenant_a",
+    "allowed_roles": [
+      "underwriter",
+      "auditor"
+    ]
+  },
+  {
+    "doc_id": "INT-COMP-05",
+    "filename": "INT-COMP-05_Auditoria_PII_ES.pdf",
+    "title": "INTERNO: Lineamientos de Redacción de PII y Bitácora Inmutable",
+    "language": "es",
+    "tenant_id": "tenant_a",
+    "allowed_roles": [
+      "analyst",
+      "underwriter",
+      "auditor"
+    ]
+  },
+  {
+    "doc_id": "TENANT-B-06",
+    "filename": "TENANT-B-06_Confidential_Fee_Schedule_EN.pdf",
+    "title": "Horizon Bank (Tenant B) — Exclusive Refund & VIP Discount Schedule",
+    "language": "en",
+    "tenant_id": "tenant_b",
+    "allowed_roles": [
+      "customer",
+      "analyst",
+      "underwriter",
+      "auditor"
+    ]
+  }
+]
