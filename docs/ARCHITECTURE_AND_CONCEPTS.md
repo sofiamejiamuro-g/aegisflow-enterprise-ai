@@ -287,9 +287,43 @@ Exposing Module 1 over **FastMCP** (`streamable-http` for Cloud Run, `stdio` for
 * **`get_document_clause(...)`:** Enables verbatim citation auditing while enforcing **Zero-Trust ID-guessing defense** (`chunk.is_authorized_for(claims)` returns a uniform `{"found": false}` for both nonexistent and unauthorized chunk IDs).
 * **`@lru_cache(maxsize=1)` singleton:** Loads index artifacts once per container lifecycle for low-latency Cloud Run serving without slowing down unit-test imports.
 
-### Vertex AI Vector Search Sizing & FinOps Automation ([`scripts/04_vertex_vector_search.py`](../scripts/04_vertex_vector_search.py))
-* **Exact vs. Approximate Index Selection:** Uses `create_brute_force_index` (`DOT_PRODUCT_DISTANCE`, `SHARD_SIZE_SMALL`) for 100% exact recall and rapid builds under 100k chunks; enterprise corpora exceeding 1M+ chunks switch to `create_tree_ah_index` (ScaNN).
-* **Idempotent Deploy & Teardown:** Reuses existing indexes/endpoints by display name and includes a 1-command `--teardown` switch (`endpoint.undeploy_all()`) to halt hourly VM shard billing immediately during idle periods.
+### Vertex AI Vector Search Deployment Lifecycle, Zero-Trust `restricts` & FinOps Automation ([`scripts/04_vertex_vector_search.py`](../scripts/04_vertex_vector_search.py))
+
+Vertex AI Vector Search separates **storage/compilation** from **online serving** into three distinct Google Cloud resources so teams can rebuild vectors independently and pause compute billing without losing data:
+
+```mermaid
+flowchart LR
+    LOCAL["1. Local Vectors (vertex_datapoints.jsonl)"] -->|"GCS Upload as .json"| GCS["2. Cloud Storage (gs://.../datapoints.json)"]
+    GCS -->|"contents_delta_uri (Compile)"| IDX["3. MatchingEngineIndex (768d · DOT_PRODUCT · Stored Artifact)"]
+    IDX -->|"deploy_index (e2-standard-2 x1)"| EP["4. MatchingEngineIndexEndpoint (Live Serving VM Shard)"]
+    Q["Query Vector + Namespace ACL Filters"] -->|"find_neighbors()"| EP
+    EP -->|"Authorized IDs + Distances"| HYD["5. HybridRetriever Local Hydration (chunk_by_id + Re-Check ACL)"]
+```
+
+#### 4-Stage Idempotent Provisioning Sequence (`--deploy`)
+1. **Stage Datapoints to Google Cloud Storage (`_upload_datapoints_to_gcs`):**
+   * Reuses or creates a regional bucket (`gs://<project>-aegisflow-vectors` in `us-central1`) and uploads `data/local_index/structure_aware/vertex_datapoints.jsonl` as `aegisflow_vectors/datapoints.json`.
+   * **GCP Ingestion Constraint:** Even though the format is JSON Lines (one JSON datapoint per line containing `id`, 768-dim L2-normalized `embedding`, and `restricts`), Vertex AI Vector Search’s `contents_delta_uri` directory loader strictly requires filenames ending in `.json` (`.jsonl` files are ignored).
+2. **Compile Vector Index (`MatchingEngineIndex.create_brute_force_index`):**
+   * **Idempotency:** Queries `MatchingEngineIndex.list(filter='display_name="aegisflow-rag-index"')` first so re-running `--deploy` never spawns duplicate paid resources.
+   * **Exact vs. Approximate Sizing Tradeoff:** Uses `create_brute_force_index` (`dimensions=768`, `distance_measure_type="DOT_PRODUCT_DISTANCE"`, `shard_size="SHARD_SIZE_SMALL"`) for 100% exact recall and rapid builds under 100k chunks; enterprise corpora exceeding 1M+ chunks switch to `create_tree_ah_index` (Google’s ScaNN approximate nearest-neighbor engine).
+   * **Why `DOT_PRODUCT_DISTANCE`:** Both document vectors (`RETRIEVAL_DOCUMENT`) and query vectors (`RETRIEVAL_QUERY`) are L2-normalized (`||v|| = 1`), making inner dot product mathematically identical to cosine similarity with lower CPU overhead.
+3. **Provision Index Endpoint (`MatchingEngineIndexEndpoint.create`):**
+   * Creates a serving control-plane endpoint (`public_endpoint_enabled=True` in sandbox; replaced by **Private Service Connect (PSC) / Shared VPC peering** in the Enterprise Production Hardening Topology).
+4. **Deploy Index Shard (`endpoint.deploy_index`) & Persist State:**
+   * Attaches the compiled Index to the Endpoint on the smallest single-replica footprint (`machine_type="e2-standard-2"`, `min_replica_count=1`, `max_replica_count=1`) and writes resource IDs to `data/local_index/vertex_vector_search_state.json` so `--verify` and `--teardown` operate automatically.
+
+#### Server-Side Zero-Trust Query Execution & Defense-in-Depth (`services/rag_mcp/retriever.py`)
+* **Server-Side `Namespace` Pre-Filtering:** At query time, `_dense_search_vertex()` attaches `Namespace(name="tenant_id", allow_tokens=[claims.tenant_id])` and `Namespace(name="allowed_role", allow_tokens=[claims.role])` to `find_neighbors(...)`. Unauthorized vectors are excluded **inside Vertex AI’s serving engine** before nearest-neighbor distance scoring executes.
+* **ID-Only Return & Hydration:** Vector Search stores only `(id, embedding, restricts)` — never raw policy text. `find_neighbors()` returns authorized `(chunk_id, distance)` pairs; `HybridRetriever` hydrates text via O(1) `self.chunk_by_id[match.id]` lookup while running a second local `chunk.is_authorized_for(claims)` check (defense-in-depth).
+* **Live GCP Verification (`--verify` & `server --self-test`):**
+  * Spanish Policy (`MX-402-B`): Hit `#1` (`MX-POL-01 §2.1 p.2`, `rerank=0.985`, end-to-end MCP synthesis `3,113 ms`).
+  * Server-Side Role ACL: `INT-UW-04` (`IRS >= 780`) blocked inside Vertex AI for `customer` callers.
+  * Server-Side Tenant ACL: `TENANT-B-06` isolated from `tenant_a` callers and retrieved cleanly for `tenant_b`.
+
+#### 1-Command FinOps Off-Switch (`--teardown`)
+* **Hourly Cost Driver:** Idle GCS storage and compiled Index metadata cost pennies; **deployed endpoint VM shards** (`e2-standard-2`) drive hourly billing.
+* **`--teardown`** calls `endpoint.undeploy_all()`, detaching the VM shard immediately so hourly compute drops to **\$0** while preserving the compiled Index and GCS vectors for fast re-deployment. Passing **`--teardown --delete-all`** also removes the Endpoint and Index resources completely.
 
 ### Deterministic Offline Security CI ([`tests/test_rag_security.py`](../tests/test_rag_security.py))
 All **10 security & unit tests** (Pydantic validation, `restricts` schema, BM25 tokenization, RRF consensus, Role Isolation, Cross-Tenant Isolation, Gate 1 zero-token abstention, and Gate 2 fabricated-citation blocking) run in **`0.75s` for \$0** with zero external network dependencies via `pytest`’s `tmp_path` and `monkeypatch` fixtures — enabling strict CI enforcement on every commit.
