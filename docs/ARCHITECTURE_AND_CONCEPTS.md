@@ -12,7 +12,11 @@
 5. [Google Cloud Model & Embedding Architecture (2026 Stack)](#5-google-cloud-model--embedding-architecture-2026-stack)
 6. [5-Stage Zero-Trust Hybrid Retrieval Pipeline](#6-5-stage-zero-trust-hybrid-retrieval-pipeline)
 7. [Pluggable Vector Backends & Cloud FinOps Hygiene](#7-pluggable-vector-backends--cloud-finops-hygiene)
-8. [Evaluation Methodology & Failure-Diagnosis Framework](#8-evaluation-methodology--failure-diagnosis-framework)
+8. [Evaluation Methodology & Measured Module 1 Benchmarks](#8-evaluation-methodology--measured-module-1-benchmarks)
+9. [Two-Gate Fail-Closed Grounded Synthesis & Existence-Leak Prevention](#9-two-gate-fail-closed-grounded-synthesis--existence-leak-prevention)
+10. [Thinking-Model Latency & Cost Optimization (`thinking_level`)](#10-thinking-model-latency--cost-optimization-thinking_level)
+11. [Vertex AI Explicit Context Caching & Regional Affinity](#11-vertex-ai-explicit-context-caching--regional-affinity)
+12. [Decoupled Tooling via FastMCP & Deterministic Offline CI](#12-decoupled-tooling-via-fastmcp--deterministic-offline-ci)
 
 ---
 
@@ -121,6 +125,34 @@ AegisFlow uses the unified **`google-genai`** SDK (replacing deprecated `vertexa
 
 Implemented in [`services/rag_mcp/retriever.py`](../services/rag_mcp/retriever.py), AegisFlow combines complementary search paradigms so neither multilingual paraphrases nor exact regulatory codes are missed:
 
+```mermaid
+flowchart TD
+    IN["User Query + Verified CallerClaims (e.g., tenant_a, role=customer)"] --> S1
+
+    subgraph GATE["Stage 1: Zero-Trust Pre-Filter (BEFORE Any Scoring)"]
+        S1["Check tenant_id AND allowed_roles on every chunk"]
+        S1 -->|"Blocked"| DROP["Excluded: INT-UW-04 (underwriter), INT-COMP-05 (analyst), TENANT-B-06 (tenant_b)"]
+        S1 -->|"Authorized Only"| ALLOW["Visible Corpus: Public tenant_a chunks"]
+    end
+
+    ALLOW --> S2
+    ALLOW --> S3
+
+    subgraph PARALLEL["Stages 2 & 3: Dual Retrieval (Meaning + Exact Codes)"]
+        S2["Stage 2: Dense Vector Search - gemini-embedding-001 (768d) via Local NumPy or Vertex AI Vector Search"]
+        S3["Stage 3: Sparse BM25 - Code-aware tokenizer matching MX-402-B, SLA-EXC-72, CURP, $500"]
+    end
+
+    S2 -->|"Ranked List A"| S4
+    S3 -->|"Ranked List B"| S4
+
+    S4["Stage 4: Reciprocal Rank Fusion (RRF, k=60) - Scale-free consensus merge"] --> S5
+    S5["Stage 5: Cross-Encoder Rerank - Vertex AI Ranking API (semantic-ranker-default@latest)"] --> DEC{"Top Rerank Score >= Threshold?"}
+
+    DEC -->|"Yes (Strong Evidence)"| OUT["Top-K Cited Chunks -> Grounded Gemini 3.8 Flash Synthesis"]
+    DEC -->|"No (Missing / Unauthorized Topic)"| ABSTAIN["Fail-Closed Abstention -> Zero Hallucination, Zero Leakage"]
+```
+
 | Stage | Technique | Strength | Blind Spot Covered by Another Stage |
 | :---: | :--- | :--- | :--- |
 | **1** | **Zero-Trust ACL Pre-Filter** | Guarantees 0% cross-tenant or role-escalation leakage before scoring | — |
@@ -164,25 +196,103 @@ Vertex AI Vector Search separates the stored **Index** from the live **Index End
 
 ---
 
-## 8. Evaluation Methodology & Failure-Diagnosis Framework
+## 8. Evaluation Methodology & Measured Module 1 Benchmarks
 
 ### 3-Tier Controlled Ablation Ladder
-Rather than quoting uncontextualized accuracy numbers, AegisFlow evaluates **one upgrade at a time** against a fixed multilingual **Golden QA Set**:
+Rather than quoting uncontextualized accuracy numbers, AegisFlow evaluates **one upgrade at a time** against a fixed 10-question multilingual (ES / PT / EN + cross-lingual) **Golden QA Set** plus 2 Zero-Trust adversarial ACL probes ([`scripts/03_benchmark_rag.py`](../scripts/03_benchmark_rag.py)):
 
-1. **Tier 1 — Naive Dense (Baseline):** `fixed_baseline` chunks + `dense_only`
-2. **Tier 2 — Structure-Aware Hybrid:** `structure_aware` chunks + `hybrid` (Dense + BM25 + RRF)
-3. **Tier 3 — Structure-Aware Hybrid + Rerank (Production):** `structure_aware` chunks + `hybrid_rerank` (+ Vertex AI Ranking API & Context Caching)
+| Tier | Chunking & Search Mode | Recall@1 | Recall@5 | MRR@5 | Intact-Fact Hit@1 | Avg Retrieval ms | Zero-Trust Leaks |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1. Naive Dense (Baseline)** | `fixed_baseline` + `dense_only` | `1.00` | `1.00` | `1.000` | **`0.80`** *(20% table truncation!)* | `347.5 ms` | `0` |
+| **2. Structure-Aware Hybrid** | `structure_aware` + `hybrid` (RRF) | `0.90` | `1.00` | `0.933` | `0.80` | `240.8 ms` | `0` |
+| **3. Hybrid + Vertex Rerank** *(Production)* | `structure_aware` + `hybrid_rerank` | **`1.00`** | **`1.00`** | **`1.000`** | **`1.00` (+20pp)** | **`472.4 ms`** | **`0`** |
+
+**Key Empirical Takeaway:** Even when Naive RAG lands on the right page (`Recall@1 = 1.00`), blind 380-character slicing cuts financial table rows in half (`Intact-Fact Hit@1 = 0.80`). Combining **Structure-Aware Multimodal Parsing + Hybrid RRF + Vertex AI Ranking API** lifts complete table-fact precision to **`1.00` (+20pp)** for only **+231 ms** of Cross-Encoder latency (`< 500 ms` total) with **0.0% ACL leakage**.
 
 ### Separating Retrieval Quality from Generation Quality
 Measuring **retrieval** and **generation** independently turns vague *"the bot answered wrong"* complaints into actionable engineering fixes:
 
 | Metric | Layer Measured | What It Quantifies | If This Drops, Fix... |
 | :--- | :--- | :--- | :--- |
-| **Recall@5** | Retrieval | Fraction of queries where the ground-truth source section appears in the top 5 retrieved chunks | Chunking boundaries, embeddings, BM25 tokenization, or candidate pool size *(not prompts!)* |
+| **Recall@5 / Intact@1** | Retrieval & Chunking | Whether the ground-truth section (and complete table row) reached the LLM | Chunking boundaries, embeddings, BM25 tokenization, or candidate pool size *(not prompts!)* |
 | **MRR@5** | Ranking | Mean Reciprocal Rank ($\frac{1}{\text{rank}}$) rewarding exact `#1` placement over `#5` | RRF weighting or Cross-Encoder reranking (Vertex AI Ranking API) |
 | **Faithfulness** | Generation | Fraction of claims in Gemini’s answer strictly supported by retrieved chunks (LLM-as-a-judge) | System instructions, `temperature=0.0`, citation enforcement, or fail-closed abstention threshold *(not Vector Search!)* |
 | **Zero-Trust Leak Rate** | Security | Unauthorized cross-tenant or role-escalated chunks returned (Target: **0.0%**) | Pre-filter `restricts` namespaces and JWT claim extraction |
 
 ---
 
-*Next sections to be appended as Modules 2 & 3 complete: Grounded Synthesis & Context Caching Benchmarks, FastMCP Connective Tissue & Resilience (Backoff/Jitter/Idempotency), Google ADK Multi-Agent Orchestration & HITL Breakpoints, Model Armor Guardrails, and OpenTelemetry FinOps Tracing.*
+## 9. Two-Gate Fail-Closed Grounded Synthesis & Existence-Leak Prevention
+
+### The "Top-K Closest-Neighbor Trap" in Zero-Trust RAG
+Even after Stage 1 hides restricted documents (`INT-UW-04`, `TENANT-B-06`), vector search is a nearest-neighbor algorithm that *always* returns `top_k` hits from whatever public documents remain. For example, when a `tenant_a` user queries *"Horizon Bank VIP tier B-999 autonomous refund cap"*, Dense Search alone still assigns `0.62–0.63` similarity to Solara Financial’s public refund tables because both discuss refunds. Passing those leftovers to an LLM risks hallucination or conflating policies.
+
+### How Two-Gate Fail-Closed Synthesis Solves It ([`services/rag_mcp/synthesizer.py`](../services/rag_mcp/synthesizer.py))
+
+```mermaid
+flowchart LR
+    HIT["Top-K Reranked Chunks"] --> G1{"Gate 1: Empty OR top_rerank < 0.55?"}
+    G1 -->|"Yes (e.g., 0.154 or 0.455)"| REF1["Immediate Fail-Closed Refusal (0 LLM tokens, 0ms, 0 existence leak)"]
+    G1 -->|"No (Strong Evidence, e.g., 0.94-0.99)"| LLM["Gemini 3.8 Flash (temp=0.0, thinking=LOW, SynthesisLLMOutput schema)"]
+    LLM --> G2{"Gate 2: Verified citations AND confidence >= 0.85?"}
+    G2 -->|"No (Invented tag / low confidence)"| REF2["Fail-Closed Refusal (Blocks Hallucination)"]
+    G2 -->|"Yes"| OK["Cited RagAnswer in User Language (ES / PT / EN) + Token Telemetry"]
+```
+
+* **Zero existence leakage:** Both missing policies and unauthorized policies return the exact same neutral refusal string (`FAIL_CLOSED_MESSAGE`), preventing attackers from probing whether another tenant or confidential policy exists.
+* **Citation verification:** Gate 2 intersects Gemini’s output citations against the exact `allowed_citations` set from the retrieved chunks, deterministically rejecting fabricated `[FAKE-DOC]` references.
+
+---
+
+## 10. Thinking-Model Latency & Cost Optimization (`thinking_level`)
+
+### Real-World Observability Catch
+Gemini 3.x models enable internal reasoning ("thinking") by default (`MEDIUM` on `gemini-3.8-flash`). Hidden thought tokens are generated sequentially (adding seconds of latency) and **billed at output-token rates**.
+
+Embedding `latency_ms` directly into `RagAnswer` immediately surfaced a **`~5.5s` synthesis latency** on our initial run. Because our 5-stage Hybrid Retriever + Cross-Encoder Reranker *already* placed the exact policy table in the prompt, factual extraction does not require deep multi-step reasoning.
+
+### Measured Impact (`gemini-3.8-flash` on `global`)
+
+| Scenario | Default (`MEDIUM` thinking) | Optimized (`LOW` thinking) | Latency Reduction | Groundedness |
+| :--- | :---: | :---: | :---: | :---: |
+| ES Policy (`MX-402-B`) | `5,431 ms` | `4,094 ms` *(cold 1st call)* | `-25%` | `1.00` |
+| PT Policy (`IOF` + `BR-310-H`) | `6,441 ms` | **`2,696 ms`** | **`-58%` (2.4× faster)** | `1.00` |
+| Underwriter IRS (`INT-UW-04`) | `4,768 ms` | **`2,151 ms`** | **`-55%` (2.2× faster)** | `1.00` |
+| Tenant B (`B-999`) | `5,325 ms` | **`1,907 ms`** | **`-64%` (2.8× faster)** | `1.00` |
+| **Average** | **`5,491 ms`** | **`2,712 ms`** | **`-51%` (>2× faster)** | **`1.00`** |
+
+**Architectural Routing Guideline:** Use **`LOW`** thinking for grounded RAG extraction and fast intent routing; reserve **`MEDIUM` / `HIGH`** thinking for complex multi-clause reconciliation, autonomous coding, or multi-step underwriting reasoning. *(Note: `gemini-3.8-flash` supports `LOW`, `MEDIUM`, and `HIGH` — `MINIMAL` returns HTTP 400.)*
+
+---
+
+## 11. Vertex AI Explicit Context Caching & Regional Affinity
+
+### Why Regional Affinity Matters
+Vertex AI Context Caching stores pre-computed Transformer **KV (Key-Value) attention tensors** directly adjacent to TPU/GPU accelerators inside a specific region — eliminating repeated prompt prefill compute across queries against large static policy compendiums. Because KV tensors are physically bound to regional accelerator infrastructure, explicit caching (`client.caches.create(...)`) requires a regional/multi-region endpoint (**`location="us"`** or `"eu"`), **not** `"global"`.
+
+### Measured Live Benchmark ([`scripts/03_benchmark_rag.py`](../scripts/03_benchmark_rag.py))
+* **Mode / Location:** Explicit Context Cache (`location="us"`, `ttl="300s"`, auto-deleted in `try/finally`)
+* **Compendium Size:** **`10,201 tokens`**
+* **Cache Hit Rate:** **`98.2%`** (`10,335.0 / 10,526.5` input tokens served from KV cache)
+* **Estimated Input Token Cost Reduction:** **`-88.4%`** (applying Vertex AI’s 90% cached-read discount)
+* **End-to-End Latency:** **`3,853.7 ms → 2,009.9 ms` (`-48%`, nearly 2× faster)**
+
+---
+
+## 12. Decoupled Tooling via FastMCP & Deterministic Offline CI
+
+### Model Context Protocol (MCP) Microservice Boundary ([`services/rag_mcp/server.py`](../services/rag_mcp/server.py))
+Exposing Module 1 over **FastMCP** (`streamable-http` for Cloud Run, `stdio` for local CLI clients) decouples retrieval completely from agent orchestration:
+* **`search_policies(...)`:** Auto-generates JSON schemas from Python type hints (`Role`, `str`, `int`) and executes the full Zero-Trust Hybrid RAG + Fail-Closed pipeline.
+* **`get_document_clause(...)`:** Enables verbatim citation auditing while enforcing **Zero-Trust ID-guessing defense** (`chunk.is_authorized_for(claims)` returns a uniform `{"found": false}` for both nonexistent and unauthorized chunk IDs).
+* **`@lru_cache(maxsize=1)` singleton:** Loads index artifacts once per container lifecycle for low-latency Cloud Run serving without slowing down unit-test imports.
+
+### Vertex AI Vector Search Sizing & FinOps Automation ([`scripts/04_vertex_vector_search.py`](../scripts/04_vertex_vector_search.py))
+* **Exact vs. Approximate Index Selection:** Uses `create_brute_force_index` (`DOT_PRODUCT_DISTANCE`, `SHARD_SIZE_SMALL`) for 100% exact recall and rapid builds under 100k chunks; enterprise corpora exceeding 1M+ chunks switch to `create_tree_ah_index` (ScaNN).
+* **Idempotent Deploy & Teardown:** Reuses existing indexes/endpoints by display name and includes a 1-command `--teardown` switch (`endpoint.undeploy_all()`) to halt hourly VM shard billing immediately during idle periods.
+
+### Deterministic Offline Security CI ([`tests/test_rag_security.py`](../tests/test_rag_security.py))
+All **10 security & unit tests** (Pydantic validation, `restricts` schema, BM25 tokenization, RRF consensus, Role Isolation, Cross-Tenant Isolation, Gate 1 zero-token abstention, and Gate 2 fabricated-citation blocking) run in **`0.75s` for \$0** with zero external network dependencies via `pytest`’s `tmp_path` and `monkeypatch` fixtures — enabling strict CI enforcement on every commit.
+
+---
+
+*Next sections to be appended as Modules 2 & 3 complete: Legacy FastMCP Connective Tissue & Resilience (Backoff/Jitter/Idempotency), Google ADK Multi-Agent Orchestration & HITL Breakpoints, Model Armor Guardrails, and OpenTelemetry FinOps Tracing.*

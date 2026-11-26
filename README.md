@@ -105,23 +105,28 @@ AegisFlow is engineered using **Contract-First Design** and clean microservice b
 
 ```text
 aegisflow-ai-agent/
-├── README.md                          # Product overview, architecture, build status & quickstart
-├── .env.example                       # Safe config template (model IDs, project & regions)
+├── README.md                          # Product overview, architecture, measured benchmarks & quickstart
+├── .env.example                       # Safe config template (model IDs, project, regions & vector backend)
 ├── docs/
-│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (ADRs, formulas & scaling paths)
-│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (GCP ADC/CAA, model lifecycle)
+│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (12 core patterns, formulas & scaling)
+│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (8 real GCP/Cloudtop playbooks)
 ├── data/
 │   ├── policies/                      # 6 zero-PII ES/PT/EN financial PDFs + manifest.json catalog
-│   └── local_index/                   # (.gitignored) Cached embeddings, chunks & Vertex JSONL
-├── scripts/                           # One-off verification, synthetic corpus & GCP deploy/teardown tools
+│   └── local_index/                   # (.gitignored) Cached embeddings, chunks, reports & Vertex JSONL
+├── scripts/                           # Verification, synthetic corpus, benchmarking & GCP deploy/teardown
 │   ├── 01_test_vertex.py              # Vertex AI auth, Gemini 3.8 Flash & embedding connectivity check
-│   └── 02_generate_policy_pdfs.py     # Reproducible ES/PT/EN tabular policy PDF & manifest generator
+│   ├── 02_generate_policy_pdfs.py     # Reproducible ES/PT/EN tabular policy PDF & manifest generator
+│   ├── 03_benchmark_rag.py            # 3-tier controlled RAG ablation + live Context Caching benchmark
+│   └── 04_vertex_vector_search.py     # GCP Vertex AI Vector Search --deploy / --verify / --teardown
 ├── services/                          # Production deployable code (isolated per Cloud Run service)
-│   └── rag_mcp/                       # Module 1: Zero-Trust Multilingual Hybrid RAG microservice
+│   └── rag_mcp/                       # Module 1: Zero-Trust Multilingual Hybrid RAG MCP microservice
 │       ├── models.py                  # Pydantic data contracts & Vertex AI `restricts` ACL mapping
 │       ├── ingestion.py               # Controlled A/B PDF parsing (Baseline vs. Multimodal) + embeddings
-│       └── retriever.py               # 5-stage Zero-Trust Hybrid Search (Dense + BM25 + RRF + Rerank)
-└── tests/                             # Automated pytest ACL isolation, resilience & CI eval gates
+│       ├── retriever.py               # 5-stage Zero-Trust Hybrid Search (Dense + BM25 + RRF + Rerank)
+│       ├── synthesizer.py             # 2-gate fail-closed grounded synthesis + Context Caching + telemetry
+│       └── server.py                  # FastMCP tool server (`search_policies`, `get_document_clause`)
+└── tests/
+    └── test_rag_security.py           # 10 offline deterministic pytest unit & Zero-Trust isolation tests
 ```
 
 ---
@@ -161,20 +166,37 @@ flowchart LR
 
 ---
 
-### 6.4 Implementation Status & Roadmap
+### 6.4 Measured Benchmarks (Module 1 — Live on Google Cloud Vertex AI)
+
+#### 3-Tier Controlled RAG Ablation (`scripts/03_benchmark_rag.py` — 10 ES/PT/EN Queries + 2 Zero-Trust Probes)
+
+| Pipeline Tier | Recall@1 | Recall@5 | MRR@5 | Intact-Fact Hit@1 | Avg Retrieval ms | Zero-Trust Leaks |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1. Naive Dense (Baseline)** (`pypdf` 380-char slices) | `1.00` | `1.00` | `1.000` | `0.80` *(20% table truncation)* | `347.5 ms` | `0` |
+| **2. Structure-Aware Hybrid** (Multimodal + BM25 + RRF) | `0.90` | `1.00` | `0.933` | `0.80` | `240.8 ms` | `0` |
+| **3. Hybrid + Vertex Rerank** *(Production)* | **`1.00`** | **`1.00`** | **`1.000`** | **`1.00` (+20pp)** | **`472.4 ms`** | **`0`** |
+
+#### LLM-Native Latency & FinOps Optimizations (Measured Live on `gemini-3.8-flash`)
+* **Thinking-Level Tuning (`MEDIUM` default → `LOW`):** Reduced average grounded synthesis latency **`-51%`** (`5,491 ms → 2,712 ms`, >2× faster) while maintaining **`1.00` groundedness confidence** across ES, PT, and EN queries.
+* **Explicit Vertex AI Context Caching (`location="us"` Regional Affinity, 10,201-token policy compendium):** Achieved **`98.2%` cache hit rate** (`10,335 / 10,526.5` tokens), **`-88.4%` estimated input token cost reduction**, and **`-48%` latency reduction** (`3,854 ms → 2,010 ms`), with automatic `try/finally` cache deletion.
+* **Two-Gate Fail-Closed & Offline CI Verification:** Unauthorized Role/Tenant queries abstain deterministically at Gate 1 in **`0.0 ms` and `0` LLM tokens**; all **10 offline `pytest` unit & ACL break-in tests** pass in **`0.75s` for \$0**.
+
+---
+
+### 6.5 Implementation Status & Roadmap
 
 * **Foundation — GCP Sandbox, Security Hygiene & Model Verification**
   * [x] Isolated Python 3.13 environment, `.gitignore`, externalized `.env` config, and standalone GCP ADC (`aegisflow-sandbox`)
   * [x] Enabled 7 GCP APIs (`aiplatform`, `discoveryengine`, `modelarmor`, `run`, `cloudbuild`, `artifactregistry`, `storage`)
   * [x] Verified live `gemini-3.8-flash` (`global`) & `gemini-embedding-001` (`us-central1`, 768d MRL) connectivity (`scripts/01_test_vertex.py`)
   * [x] Codified architecture decisions & environment runbooks ([docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md), [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md))
-* **Module 1 — Zero-Trust Multilingual Hybrid RAG (`services/rag_mcp/`)**
+* **Module 1 — Zero-Trust Multilingual Hybrid RAG (`services/rag_mcp/`) — COMPLETE**
   * [x] Pydantic data contracts & Vertex AI `restricts` ACL mapping (`services/rag_mcp/models.py`)
   * [x] Multilingual ES/PT/EN financial policy PDF corpus & `manifest.json` catalog (`scripts/02_generate_policy_pdfs.py`)
   * [x] Controlled A/B ingestion & embedding pipeline — `22` naive slices vs. `15` table-intact sections + `vertex_datapoints.jsonl` (`services/rag_mcp/ingestion.py`)
   * [x] 5-stage Zero-Trust Hybrid Retriever with pluggable `local` / `vertex_vector_search` backends & Vertex AI Ranking API (`services/rag_mcp/retriever.py`)
-  * [ ] Grounded synthesizer (`temp=0.0`, inline citations, fail-closed abstention), Context Caching benchmark & `pytest` ACL isolation suite
-  * [ ] FastMCP tool server (`server.py`) + GCP Vertex AI Vector Search deploy & teardown automation
+  * [x] Two-gate fail-closed grounded synthesizer (`temp=0.0`, `thinking_level="LOW"`, inline citations), Context Caching benchmark & 10-test offline `pytest` ACL suite (`synthesizer.py`, `tests/test_rag_security.py`, `scripts/03_benchmark_rag.py`)
+  * [x] FastMCP tool server (`search_policies`, `get_document_clause`) + GCP Vertex AI Vector Search `--deploy` / `--verify` / `--teardown` automation (`server.py`, `scripts/04_vertex_vector_search.py`)
 * **Module 2 — Governed Google ADK Multi-Agent + Legacy FastMCP + HITL + Model Armor**
   * [ ] Fault-tolerant `core_ops_mcp` (SQL DB, exponential backoff + jitter, circuit breaker, idempotency keys)
   * [ ] Google ADK Orchestrator + Policy & Claims specialists + deterministic HITL pause/approve/resume (> \$500)
@@ -185,7 +207,7 @@ flowchart LR
 
 ---
 
-### 6.5 Quickstart (Reproduce Current Build)
+### 6.6 Quickstart (Reproduce Module 1 End-to-End)
 
 ```bash
 # 1. Activate the isolated Python 3.13 virtual environment
@@ -204,10 +226,25 @@ python scripts/02_generate_policy_pdfs.py
 # 5. Run dual ingestion (Baseline pypdf vs. Multimodal Gemini 3.8 Flash + embeddings)
 python -m services.rag_mcp.ingestion
 
-# 6. Run live 5-stage Hybrid Search + Zero-Trust Role & Cross-Tenant ACL demos
+# 6. Run live 5-stage Hybrid Search + Two-Gate Fail-Closed Synthesis demos
 python -m services.rag_mcp.retriever
+python -m services.rag_mcp.synthesizer
+
+# 7. Run offline deterministic pytest Zero-Trust security & unit test suite ($0, <1s)
+python -m pytest -v
+
+# 8. Run live 3-tier RAG ablation + explicit Vertex AI Context Caching benchmark
+python scripts/03_benchmark_rag.py
+
+# 9. Verify FastMCP protocol tool discovery, RAG search & Zero-Trust ID guard
+python -m services.rag_mcp.server --self-test
+
+# 10. (Optional) Deploy, verify & tear down live GCP Vertex AI Vector Search
+python scripts/04_vertex_vector_search.py --deploy
+python scripts/04_vertex_vector_search.py --verify
+python scripts/04_vertex_vector_search.py --teardown
 ```
 
 > **Further Documentation:**
-> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — deep dive into Contract-First Design, Zero-Trust `restricts` pre-filtering, Multimodal vs. Fixed chunking, MRL embeddings, RRF, and RAG evaluation diagnostics.
-> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, Cloudtop CAA/ADC resolution, and GCP model lifecycle migrations.
+> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 12 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, and FastMCP.
+> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 8 field-tested GCP/Cloudtop playbooks.

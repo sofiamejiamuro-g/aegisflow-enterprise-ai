@@ -89,6 +89,29 @@ flowchart TD
 
 ---
 
+### Playbook 6: `400 INVALID_ARGUMENT: Thinking level is unsupported: THINKING_LEVEL_MINIMAL`
+* **Layer:** Layer 4 (Model-Specific Parameter Validation).
+* **Observed Failure:** Passing `ThinkingConfig(thinking_level="MINIMAL")` to **`gemini-3.8-flash`** returned HTTP 400.
+* **Root Cause:** While earlier `gemini-3.5-flash` / `3.5-flash-lite` models support `MINIMAL`, **`gemini-3.8-flash` only supports `LOW`, `MEDIUM` (default), and `HIGH`**.
+* **Resolution:** Configure `thinking_level="LOW"` for low-latency grounded RAG synthesis (measured **-51% latency reduction** vs. default `MEDIUM` with `1.00` groundedness).
+
+---
+
+### Playbook 7: `403 PERMISSION_DENIED` on Explicit Context Caching Over `location="global"`
+* **Layer:** Layer 4 (Regional Affinity for Server-Side KV Caches).
+* **Observed Failure:** Calling `client.caches.create(model="gemini-3.8-flash", ...)` through a `genai.Client(location="global")` client failed with `403 PERMISSION_DENIED` on `aiplatform.endpoints.predict`, even though standard `generate_content` succeeded on `global`.
+* **Root Cause:** Vertex AI Context Caching stores pre-computed Transformer KV states physically adjacent to regional TPU/GPU accelerators and requires **regional affinity** (`location="us"` or `"eu"`), plus a minimum token floor (≥ 4,096–6,144 tokens on Gemini 3.8 Flash).
+* **Resolution:** Instantiate the caching client against **`location="us"`** (multi-region) and always clean up explicit caches inside a `try ... finally: client.caches.delete(...)` block.
+
+---
+
+### Playbook 8: Vertex AI Vector Search `.json` Extension & Single-Chunk BM25 Edge Case
+* **Layer:** Layer 4 (Storage Format) & Retrieval Math.
+* **Gotcha 1 (GCS Datapoint Suffix):** Even though Vertex AI Vector Search ingests JSON Lines (1 datapoint object per line), `contents_delta_uri` requires filenames inside the GCS prefix to end in **`.json`** (not `.jsonl`). Stage as `gs://<bucket>/aegisflow_vectors/datapoints.json`.
+* **Gotcha 2 (Single-Document Tenant BM25 IDF):** In BM25, $\text{IDF} = \log\left(\frac{N - n + 0.5}{n + 0.5}\right)$ evaluates to `0` when an isolated tenant has only $N = 1$ authorized chunk (observed on `tenant_b`). Hybrid architecture handles this seamlessly because Dense Vector Search + Cross-Encoder Reranking still return rank `#1` (`rerank=0.990`).
+
+---
+
 ## 4. Quick Diagnostic Commands
 
 ```bash
