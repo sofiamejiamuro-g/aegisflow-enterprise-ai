@@ -86,7 +86,7 @@ flowchart TD
 | Real User / Business Requirement | Technical Module | Key Google Cloud Stack |
 | :--- | :--- | :--- |
 | *"Read complex ES/EN/PT financial tables accurately and never show someone another tenant’s docs."* | **Module 1: Zero-Trust Hybrid RAG** (`services/rag_mcp`) | `gemini-embedding-001`, Vertex AI Vector Search (`restricts` ACLs), BM25 + RRF, Vertex AI Ranking API, Context Caching, FastMCP |
-| *"Connect safely to legacy billing DBs, survive API hiccups, pause for human sign-off > \$500, and block attacks/PII."* | **Module 2: Governed Multi-Agent Orchestrator** (`services/agent_orchestrator` + `services/core_ops_mcp`) | Google ADK, Cloud Run FastMCP microservices, Pydantic typed state, SQL HITL checkpoints, retries + idempotency, Model Armor |
+| *"Connect safely to legacy billing DBs, survive API hiccups, pause for human sign-off > \$500, and serve both omnichannel CX & bespoke back-office agents."* | **Module 2: Multi-Runtime Governed Agents** (`CXAS` + `A2A` → `agent_orchestrator` + `core_ops_mcp`) | CX Agent Studio (CXAS) front-door, **A2A Protocol (`blocking=True`)**, **Google ADK**, Cloud Run FastMCP microservices, SQL HITL checkpoints, retries + idempotency, Model Armor |
 | *"Prove accuracy across ES/EN/PT before shipping updates, and track exact speed & cost per case."* | **Module 3: Automated Eval Gate & Observability** (`eval_observability`) | Gemini 3.8 Flash structured JSON judge, `pytest` + GitHub Actions CI gate, OpenTelemetry spans (TTFT, tok/s, p95, \$/1k turns) |
 
 ---
@@ -108,7 +108,7 @@ aegisflow-ai-agent/
 ├── README.md                          # Product overview, architecture, measured benchmarks & quickstart
 ├── .env.example                       # Safe config template (model IDs, project, regions & vector backend)
 ├── docs/
-│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (12 core patterns, formulas & scaling)
+│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (13 core patterns, formulas & scaling)
 │   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (8 real GCP/Cloudtop playbooks)
 ├── data/
 │   ├── policies/                      # 6 zero-PII ES/PT/EN financial PDFs + manifest.json catalog
@@ -131,7 +131,37 @@ aegisflow-ai-agent/
 
 ---
 
-### 6.2 Module 1 Architecture (Zero-Trust Multilingual Hybrid RAG)
+### 6.2 Platform Architecture: Multi-Runtime Enterprise Topology (CXAS + A2A + Google ADK + FastMCP)
+
+AegisFlow implements Google Cloud’s flagship **multi-runtime governed agent pattern**: **CX Agent Studio (CXAS)** owns managed omnichannel customer interaction (Web / WhatsApp / Voice) and delegates complex, high-stakes workflows over **A2A (`RemoteAgentTool`, A2A SDK v1.x `blocking=True`)** to our code-first **Google ADK Multi-Agent Backend** — while **both** runtimes share the exact same **Zero-Trust Cloud Run FastMCP microservices** with zero duplicated business logic.
+
+```mermaid
+flowchart TD
+    subgraph FRONT["Managed Omnichannel Front-Door (Google Cloud CES / GECX)"]
+        CH["Web · WhatsApp · Voice (ES · PT · EN + Verified Session Claims)"] --> CXAS["CX Agent Studio (CXAS) Front-Door Agent"]
+    end
+
+    CXAS -->|"A2A Protocol (RemoteAgentTool · Task Mode blocking=True)"| ADK
+
+    subgraph BACK["Code-First Multi-Agent Backend (Cloud Run / Vertex AI Agent Runtime)"]
+        ADK["Google ADK Orchestrator (Typed Pydantic State + Model Armor + OTel)"]
+        ADK --> P_AG["Policy & Underwriting Specialist"]
+        ADK --> C_AG["Claims & Disputes Specialist"]
+        C_AG -->|"Action > $500"| HITL["Deterministic HITL Breakpoint (SQL Checkpoint -> Human Approve)"]
+    end
+
+    subgraph MCP["Shared Decoupled FastMCP Tool Layer (Cloud Run · Streamable HTTP)"]
+        RAG_MCP["rag-mcp-service (Zero-Trust Hybrid RAG · Complete ✅)"]
+        OPS_MCP["core-ops-mcp (Legacy SQL/REST · Backoff + Jitter + Idempotency)"]
+    end
+
+    P_AG -->|"MCP"| RAG_MCP
+    CXAS -.->|"Direct MCP Toolset (Low-Latency FAQ)"| RAG_MCP
+    C_AG -->|"MCP"| OPS_MCP
+    HITL -->|"Approved -> Resume"| OPS_MCP
+```
+
+#### Module 1 Deep-Dive (Zero-Trust Multilingual Hybrid RAG — Live & Benchmarked ✅)
 
 ```mermaid
 flowchart LR
@@ -163,6 +193,7 @@ flowchart LR
 | **Controlled A/B Ingestion** | Same 6 PDFs + same `gemini-embedding-001` across `fixed_baseline/` (22 slices) vs. `structure_aware/` (15 intact sections) | Isolates chunking lift scientifically without confounding variables. In real customer production, only `structure_aware` runs — and swapping `manifest.json` for a SharePoint/GCS + Okta ACL sync requires zero changes downstream. |
 | **MRL 768-Dim Asymmetric Embeddings** | `gemini-embedding-001` with `output_dimensionality=768`, `RETRIEVAL_DOCUMENT` (+ `title`) vs. `RETRIEVAL_QUERY`, L2-normalized | Unifies ES/PT/EN in one vector space while cutting Vector Search RAM & latency ~4× vs. full 3,072 dims; L2 normalization makes fast dot product equal exact cosine similarity. |
 | **Pluggable Vector Backend** | `VectorBackend = Literal["local", "vertex_vector_search"]` | Enables instant **\$0** local iteration and fast CI unit tests while keeping a 1-switch path to deployed GCP Vertex AI Vector Search (paired with a teardown script to avoid idle hourly endpoint billing). |
+| **CXAS ↔ ADK Multi-Runtime via A2A + MCP** | CX Agent Studio front-door delegating via **A2A (`blocking=True`)** to code-first Google ADK agents sharing Cloud Run FastMCP servers | Pairs CXAS’s managed omnichannel/telephony UX with ADK’s custom Python HITL state machines & retries — using synchronous A2A SDK v1.x (`blocking=True`) so CXAS receives completed responses in one turn without polling. |
 
 ---
 
@@ -197,9 +228,10 @@ flowchart LR
   * [x] 5-stage Zero-Trust Hybrid Retriever with pluggable `local` / `vertex_vector_search` backends & Vertex AI Ranking API (`services/rag_mcp/retriever.py`)
   * [x] Two-gate fail-closed grounded synthesizer (`temp=0.0`, `thinking_level="LOW"`, inline citations), Context Caching benchmark & 10-test offline `pytest` ACL suite (`synthesizer.py`, `tests/test_rag_security.py`, `scripts/03_benchmark_rag.py`)
   * [x] FastMCP tool server (`search_policies`, `get_document_clause`) + GCP Vertex AI Vector Search `--deploy` / `--verify` / `--teardown` automation (`server.py`, `scripts/04_vertex_vector_search.py`)
-* **Module 2 — Governed Google ADK Multi-Agent + Legacy FastMCP + HITL + Model Armor**
+* **Module 2 — Multi-Runtime Governed Agents: Google ADK + A2A + CXAS + Legacy FastMCP + HITL + Model Armor**
   * [ ] Fault-tolerant `core_ops_mcp` (SQL DB, exponential backoff + jitter, circuit breaker, idempotency keys)
   * [ ] Google ADK Orchestrator + Policy & Claims specialists + deterministic HITL pause/approve/resume (> \$500)
+  * [ ] Expose ADK backend over **A2A (`Task mode + blocking=True`)** and integrate a **CX Agent Studio (CXAS)** front-door via `RemoteAgentTool` + shared Cloud Run FastMCP Toolsets
   * [ ] Model Armor guardrails + OpenTelemetry spans + Cloud Run deployment & Enterprise VPC Hardening Blueprint
 * **Module 3 — Automated Eval Gate & LLM-Native FinOps Observability**
   * [ ] Multilingual ES/EN/PT + OWASP prompt-injection + ACL eval suite (Gemini 3.8 Flash structured JSON judge + Pro vs. Flash vs. Cached FinOps comparison)

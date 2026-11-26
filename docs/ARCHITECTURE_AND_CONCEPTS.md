@@ -17,6 +17,7 @@
 10. [Thinking-Model Latency & Cost Optimization (`thinking_level`)](#10-thinking-model-latency--cost-optimization-thinking_level)
 11. [Vertex AI Explicit Context Caching & Regional Affinity](#11-vertex-ai-explicit-context-caching--regional-affinity)
 12. [Decoupled Tooling via FastMCP & Deterministic Offline CI](#12-decoupled-tooling-via-fastmcp--deterministic-offline-ci)
+13. [Multi-Runtime Enterprise Pattern: CX Agent Studio (CXAS) ↔ Google ADK via A2A & Shared FastMCP](#13-multi-runtime-enterprise-pattern-cx-agent-studio-cxas--google-adk-via-a2a--shared-fastmcp)
 
 ---
 
@@ -295,4 +296,32 @@ All **10 security & unit tests** (Pydantic validation, `restricts` schema, BM25 
 
 ---
 
-*Next sections to be appended as Modules 2 & 3 complete: Legacy FastMCP Connective Tissue & Resilience (Backoff/Jitter/Idempotency), Google ADK Multi-Agent Orchestration & HITL Breakpoints, Model Armor Guardrails, and OpenTelemetry FinOps Tracing.*
+## 13. Multi-Runtime Enterprise Pattern: CX Agent Studio (CXAS) ↔ Google ADK via A2A & Shared FastMCP
+
+### When to Choose CXAS vs. Google ADK (Enterprise Decision Matrix)
+Large enterprises rarely standardize on a single agent runtime — customer-facing contact-center teams need managed omnichannel/telephony UX, while AI Center-of-Excellence (CoE) engineering teams need full Python control over backend transactions and state machines:
+
+| Runtime | Sweet Spot | Role in AegisFlow |
+| :--- | :--- | :--- |
+| **CX Agent Studio (CXAS / CES)** | Managed omnichannel channels (Web, WhatsApp, Voice/Telephony), rapid declarative sub-agent authoring, built-in contact-center handoff & `cxas-scrapi` agent-as-code workflows | **Front-Door Customer Experience Agent** handling multilingual ES/PT/EN conversations and authenticated session context |
+| **Google ADK (Code-First Python)** | Deterministic SQL HITL approval state machines, fault-tolerant legacy API retries with jitter/idempotency, custom OpenTelemetry FinOps spans, and complex graph routing | **Governed Back-Office Multi-Agent Backend** executing policy checks, legacy banking mutations, and > \$500 human approval pauses |
+
+### Bridging Both Runtimes With Zero Duplicated Logic
+Rather than rewriting Python ADK code inside CXAS (two distinct runtimes), AegisFlow connects them via two open Google Cloud protocols:
+
+1. **Agent-to-Agent Delegation (`A2A` / CXAS `RemoteAgentTool`):**
+   * CXAS invokes the Google ADK orchestrator over A2A whenever a customer initiates a multi-step dispute or underwriting workflow.
+   * **Critical 2026 Integration Constraint:** CXAS’s A2A tool operates **synchronously** (it does not run background HTTP polling loops on `TASK_STATE_SUBMITTED`). Therefore, the receiving ADK A2A server **must** run **A2A SDK v1.x (`Task mode + blocking=True`)** or **`Message mode`** so CXAS receives the completed response and artifacts in one turn.
+2. **Shared Cloud Run FastMCP Tool Layer (`streamable-http`):**
+   * Both CXAS (via native **MCP Toolset** with IAM/OIDC auth) and Google ADK invoke the **exact same** `rag-mcp-service` and `core-ops-mcp` Cloud Run microservices — guaranteeing uniform Zero-Trust ACL enforcement, citation standards, and FinOps telemetry across every channel.
+3. **Production Identity Propagation (Zero-Trust Session Claims):**
+   * In live CXAS deployments, `tenant_id` and `role` are **never** populated by the LLM from user chat text. Verified identity claims are injected from the authenticated channel (WhatsApp/Web login) via **CXAS session parameters / signed JWT HTTP headers** or a **before-tool callback** and verified server-side on every MCP and A2A hop.
+
+### 3-Step Integration Playbook: Plugging `aegisflow-rag-mcp` Into CX Agent Studio (CXAS)
+1. **Deploy `services/rag_mcp/server.py` to Cloud Run:** Expose our `streamable-http` FastMCP endpoint over HTTPS (`https://<cloud-run-service>/mcp`) with `--no-allow-unauthenticated` so the service remains private inside GCP.
+2. **Register as an `McpTool` / MCP Toolset in CXAS:** Configure the remote MCP Toolset (via CXAS Console or `cxas-scrapi` agent-as-code) pointing `server_address` to the Cloud Run `/mcp` URL, grant the CXAS service agent `roles/run.invoker` for IAM/OIDC authentication, and let CXAS auto-discover `search_policies` and `get_document_clause` via `list_tools`.
+3. **Wire Verified Identity Propagation:** Pass `tenant_id`, `user_id`, and `role` from the authenticated channel (WhatsApp/Web login) through CXAS session variables / signed JWT headers (or a CXAS before-tool callback) rather than trusting LLM-extracted chat parameters — preserving end-to-end Zero-Trust isolation.
+
+---
+
+*Next sections to be appended as Modules 2 & 3 complete: Legacy FastMCP Connective Tissue & Resilience (Backoff/Jitter/Idempotency), Google ADK Orchestrator & HITL SQL Checkpoints, Model Armor Guardrails, and OpenTelemetry FinOps Tracing.*
