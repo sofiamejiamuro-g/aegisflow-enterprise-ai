@@ -322,6 +322,34 @@ Rather than rewriting Python ADK code inside CXAS (two distinct runtimes), Aegis
 2. **Register as an `McpTool` / MCP Toolset in CXAS:** Configure the remote MCP Toolset (via CXAS Console or `cxas-scrapi` agent-as-code) pointing `server_address` to the Cloud Run `/mcp` URL, grant the CXAS service agent `roles/run.invoker` for IAM/OIDC authentication, and let CXAS auto-discover `search_policies` and `get_document_clause` via `list_tools`.
 3. **Wire Verified Identity Propagation:** Pass `tenant_id`, `user_id`, and `role` from the authenticated channel (WhatsApp/Web login) through CXAS session variables / signed JWT headers (or a CXAS before-tool callback) rather than trusting LLM-extracted chat parameters — preserving end-to-end Zero-Trust isolation.
 
+### How End Users Interact With Google ADK (With vs. Without CXAS)
+A Google ADK agent is a **headless backend runtime** deployed on **Vertex AI Agent Engine** or **Cloud Run / GKE** exposing an HTTPS API (`adk web` is strictly a local developer debugger, never a customer-facing UI). Depending on customer requirements, final users reach the ADK backend through two patterns:
+
+```mermaid
+flowchart LR
+    subgraph DIRECT["Without CXAS (Direct HTTPS / Event Triggers)"]
+        WEB["Custom Web / Mobile UI (React + JWT)"]
+        WH["Custom Webhook Adapter (WhatsApp / Slack / Teams)"]
+        GE["Gemini Enterprise (Internal Employee UI)"]
+        EV["Headless Trigger (Zendesk / Salesforce / Pub/Sub)"]
+    end
+
+    subgraph OMNICHANNEL["With CXAS (Managed Omnichannel Front-Door)"]
+        CH["Phone / Voice · Web · WhatsApp"] --> CX["CX Agent Studio (CXAS · Telephony + CCaaS Handoff)"]
+    end
+
+    WEB -->|"HTTPS / SSE"| ADK["Google ADK Backend (Cloud Run / Vertex AI Agent Engine)"]
+    WH -->|"HTTPS / JSON"| ADK
+    GE -->|"Managed Agent Registry"| ADK
+    EV -->|"Async Event"| ADK
+    CX -->|"A2A Protocol (blocking=True)"| ADK
+```
+
+| Deployment Pattern | When to Choose It | What AegisFlow Exposes |
+| :--- | :--- | :--- |
+| **Direct to ADK (No CXAS)** | Customer already owns a React/mobile portal, wants an internal Gemini Enterprise copilot, or runs headless ticket/Pub/Sub automation | FastAPI HTTPS endpoints (`/chat`, `/approvals/{id}/approve`) |
+| **CXAS Front-Door → ADK (Pattern A)** | Customer needs managed omnichannel customer service (telephony/voice via Gemini Composite, contact-center human escalation, Conversational Insights) *plus* bespoke back-office multi-agent workflows | Synchronous **A2A SDK v1.x (`blocking=True`)** endpoint consumed by CXAS `RemoteAgentTool` + shared Cloud Run FastMCP servers |
+
 ---
 
 *Next sections to be appended as Modules 2 & 3 complete: Legacy FastMCP Connective Tissue & Resilience (Backoff/Jitter/Idempotency), Google ADK Orchestrator & HITL SQL Checkpoints, Model Armor Guardrails, and OpenTelemetry FinOps Tracing.*
