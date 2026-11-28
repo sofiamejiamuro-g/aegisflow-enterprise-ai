@@ -18,6 +18,10 @@
 11. [Vertex AI Explicit Context Caching & Regional Affinity](#11-vertex-ai-explicit-context-caching--regional-affinity)
 12. [Decoupled Tooling via FastMCP & Deterministic Offline CI](#12-decoupled-tooling-via-fastmcp--deterministic-offline-ci)
 13. [Multi-Runtime Enterprise Pattern: CX Agent Studio (CXAS) ↔ Google ADK via A2A & Shared FastMCP](#13-multi-runtime-enterprise-pattern-cx-agent-studio-cxas--google-adk-via-a2a--shared-fastmcp)
+14. [Legacy Banking FastMCP & Production Resilience (Idempotency, Full Jitter Backoff & Circuit Breaker)](#14-legacy-banking-fastmcp--production-resilience-idempotency-full-jitter-backoff--circuit-breaker)
+15. [Durable HITL (> \$500) Checkpointing & Defense-in-Depth Guardrails (Model Armor + LATAM PII)](#15-durable-hitl--500-checkpointing--defense-in-depth-guardrails-model-armor--latam-pii)
+16. [Google ADK Multi-Agent Orchestration, Zero-Trust `ContextVar` Identity & Synchronous A2A v1.0](#16-google-adk-multi-agent-orchestration-zero-trust-contextvar-identity--synchronous-a2a-v10)
+17. [OpenTelemetry Distributed Tracing, FinOps Cost Accounting & Browser Ops Console](#17-opentelemetry-distributed-tracing-finops-cost-accounting--browser-ops-console)
 
 ---
 
@@ -386,4 +390,88 @@ flowchart LR
 
 ---
 
-*Next sections to be appended as Modules 2 & 3 complete: Legacy FastMCP Connective Tissue & Resilience (Backoff/Jitter/Idempotency), Google ADK Orchestrator & HITL SQL Checkpoints, Model Armor Guardrails, and OpenTelemetry FinOps Tracing.*
+## 14. Legacy Banking FastMCP & Production Resilience (Idempotency, Full Jitter Backoff & Circuit Breaker)
+
+### Safe Write-Tool Engineering ([`services/core_ops_mcp/`](../services/core_ops_mcp/))
+Allowing an LLM agent to invoke money-moving write endpoints (`issue_refund`) requires deterministic database and schema controls — never relying on prompt compliance alone:
+
+* **Strict Pydantic Contracts (`models.py`):** Every read/write payload carries mandatory `tenant_id`, strictly positive `amount_usd > 0`, and a non-empty **`idempotency_key`** (`min_length=4`).
+* **Database-Enforced Idempotency & Multi-Tenant SQL (`db.py`):**
+  * Every SQL read filters `WHERE account_id = ? AND tenant_id = ?`, returning uniform `{"found": false}` across nonexistent and cross-tenant probes (zero existence leak).
+  * `refunds.idempotency_key` carries a **`UNIQUE` SQL constraint**. If a network drop occurs *after* commit, retrying with the same key returns the original `RefundReceipt` with **`replayed=True`** and moves **\$0 extra**.
+  * **Deterministic Policy Locks:** Enforces `INT-UW-04` (`internal_risk_score >= 780` → `BLOCKED_HIGH_RISK`, overriding auto-refund even for amounts ≤ \$500) and regional HITL thresholds (\$500 standard for `tenant_a`; \$1,200 Horizon Bank VIP `B-999` for `tenant_b`).
+  * **Thread-Safe Async Execution:** Uses `sqlite3.connect(..., check_same_thread=False)` guarded by `threading.Lock()` so FastMCP / AnyIO worker thread pools never trigger SQLite cross-thread errors.
+
+### Three-Shield Resilience Layer ([`services/agent_orchestrator/resilience.py`](../services/agent_orchestrator/resilience.py))
+
+```mermaid
+stateDiagram-v2
+    [*] --> CLOSED
+    CLOSED --> CLOSED : Success (reset failure counter)
+    CLOSED --> OPEN : Consecutive transient failures >= threshold (3)
+    OPEN --> OPEN : Calls fail fast in 0 ms (CircuitOpenError)
+    OPEN --> HALF_OPEN : Cooldown elapsed (recovery_timeout_s)
+    HALF_OPEN --> CLOSED : Probe call succeeds
+    HALF_OPEN --> OPEN : Probe call fails (reset timer)
+```
+
+1. **Per-Call Timeout Guard (`asyncio.wait_for`):** Cancels stalled legacy banking API sockets cleanly before they starve worker pools.
+2. **Exponential Backoff with Full Jitter:** Retries **only** transient faults (`TransientBankingError` HTTP `429`/`503`/`504`, `TimeoutError`, `ConnectionError`) using $\text{delay} = \text{Uniform}\!\left(0,\;\min(\text{max\_delay},\; \text{base\_delay} \cdot 2^{\text{attempt}})\right)$ to eliminate thundering-herd retry storms. Permanent validation errors (`ValueError`) fail immediately on Attempt #1 without tripping the breaker.
+3. **Circuit Breaker:** Trips `OPEN` after consecutive upstream failures so new customer turns fail fast in `0 ms` rather than queuing behind a downed core ledger. Verified offline in [`tests/test_resilience.py`](../tests/test_resilience.py) (7 tests proving HTTP `503` recovery, post-commit TCP reset idempotency, timeout cancellation, and full `CLOSED → OPEN → HALF_OPEN → CLOSED` lifecycle).
+
+---
+
+## 15. Durable HITL (> \$500) Checkpointing & Defense-in-Depth Guardrails (Model Armor + LATAM PII)
+
+### Stateless-Container HITL Checkpointing ([`services/agent_orchestrator/hitl_store.py`](../services/agent_orchestrator/hitl_store.py))
+Because Cloud Run containers are stateless and scale to zero between a customer dispute and a supervisor's review hours later, AegisFlow **never holds HITL state in RAM**:
+
+```mermaid
+flowchart LR
+    C["Dispute > $500 (e.g. BR $750 INV-9012)"] --> PAUSE["Ledger returns PENDING_HITL_APPROVAL"]
+    PAUSE --> SAVE["Save ApprovalCheckpoint (APR-...) in SQLite / Cloud SQL"]
+    SAVE --> Q["Supervisor Queue (Scoped by tenant_id)"]
+    Q -->|"POST /approvals/{id}/approve"| RESUME["Stamp approved_by -> Replay Frozen RefundRequest + Original idempotency_key"]
+    RESUME --> EXEC["Bank Receipt Attached (status=EXECUTED)"]
+    Q -->|"POST /approvals/{id}/reject"| REJ["Close Checkpoint (status=REJECTED · $0 moved)"]
+```
+
+* **State-Machine Integrity:** Only `PENDING` tickets may transition to `APPROVED` → `EXECUTED` or `REJECTED`; double-approval attempts fail cleanly with `ValueError` (`HTTP 409 Conflict`).
+* **Tenant Isolation & Queue Deduplication:** Supervisors can only list or decide tickets matching their own `tenant_id`, and duplicate retries with the same `idempotency_key` reuse the existing `PENDING` card.
+
+### Ingress & Egress Guardrails ([`services/agent_orchestrator/guardrails.py`](../services/agent_orchestrator/guardrails.py))
+* **Ingress Shield (`inspect_ingress`, 0 tokens spent when blocked):** Screens ES / PT / EN inputs for OWASP LLM01 prompt overrides, system-prompt exfiltration, HITL bypasses, and role/tenant spoofing — blocking attacks in **`~0.14 ms` for \$0.000000**.
+* **Egress Shield (`sanitize_egress`):** Deterministically scrubs financial & LATAM/US PII matching `INT-COMP-05` — **Luhn-verified** payment card PANs (`[REDACTED_PAN]`, preventing false positives on invoice numbers), Mexico **CURP** (`[REDACTED_CURP]`) & **RFC** (`[REDACTED_RFC]`), Brazil **CPF** (`[REDACTED_CPF]`), US **SSN** (`[REDACTED_SSN]`), and leaked API keys / Bearer tokens (`[REDACTED_SECRET]`). Audit logs record only the redacted category name, never the raw secret.
+* **Pluggable Google Cloud Model Armor (`GUARDRAIL_BACKEND="model_armor"`):** Layers live `sanitizeUserPrompt` and `sanitizeModelResponse` calls against Google Cloud Model Armor's **regional endpoint** (`https://modelarmor.<location>.rep.googleapis.com/v1/{template}:...`), failing closed whenever `filterMatchState == "MATCH_FOUND"`. Verified by 14 offline tests in [`tests/test_hitl_and_guardrails.py`](../tests/test_hitl_and_guardrails.py).
+
+---
+
+## 16. Google ADK Multi-Agent Orchestration, Zero-Trust `ContextVar` Identity & Synchronous A2A v1.0
+
+### Why `AgentTool` Composition Over `sub_agents` Transfer ([`services/agent_orchestrator/agent.py`](../services/agent_orchestrator/agent.py))
+Multi-step financial disputes (e.g., verify Mexico policy `MX-402-A` **and** inspect `ACC-MX-1001` **and** issue an idempotent refund) require sequential coordination across independent domains. Wrapping **`policy_specialist`** and **`claims_specialist`** as **`AgentTool`** invocations on the root **`aegisflow_orchestrator`** (`LlmAgent`, `gemini-3.8-flash`, `temp=0.0`, `thinking_level="LOW"`) preserves strict least-privilege tool isolation per specialist while keeping root control deterministic — eliminating child-agent transfer ping-pong loops.
+
+### Zero-Trust Identity Propagation (LLM Never Supplies `tenant_id` or `role`)
+Every MCP tool function omits `tenant_id` and `role` from its LLM-facing parameter signature. Instead, `AegisFlowOrchestrator.handle_turn(...)` binds verified `CallerClaims` into both the ADK session `state` and an async-safe **`contextvars.ContextVar`** (`_TURN_CTX`) inherited automatically across nested `AgentTool` coroutines. Even under adversarial prompt injection, the model physically cannot alter caller tenant or role scope.
+
+### Synchronous A2A Protocol v1.0 for CX Agent Studio ([`services/agent_orchestrator/a2a_server.py`](../services/agent_orchestrator/a2a_server.py))
+Using Google ADK’s `to_a2a(...)` backed by **A2A SDK v1.x** (`JSONRPC`, `protocolVersion: "1.0"`), AegisFlow publishes `/.well-known/agent-card.json` and runs a custom **`AegisFlowA2aExecutor`** that delegates directly into `AegisFlowOrchestrator.handle_turn(...)` — completing each A2A Task synchronously (`start_work` → `add_artifact` → `complete`, **`blocking=True`**) so **CX Agent Studio’s `RemoteAgentTool`** receives the cited answer and structured JSON artifact in a single turn with zero duplicated guardrail or HITL logic.
+
+---
+
+## 17. OpenTelemetry Distributed Tracing, FinOps Cost Accounting & Browser Ops Console
+
+### Per-Turn Telemetry & FinOps Modeling ([`services/agent_orchestrator/telemetry.py`](../services/agent_orchestrator/telemetry.py))
+`TurnTracer` instruments every stage with real **OpenTelemetry (`opentelemetry-sdk`)** spans (`guardrail.ingress`, `agent.orchestrate`, `mcp.rag_search`, `mcp.core_ops.*`, `hitl.create_checkpoint`, `guardrail.egress`), records Time-To-First-Token (`ttft_ms`), accumulates `prompt_tokens`, `cached_tokens`, and `completion_tokens`, and computes exact per-turn USD cost via `estimate_cost_usd(...)` (applying Vertex AI’s **90% cached-input discount**).
+
+### Live Measured Module 2 Results (`python -m services.agent_orchestrator.agent --self-test`)
+* **[ES] Mexico \$180 Duplicate (`INV-4821`):** 5-tool chain (`rag.search_policies` → `get_account` → `list_transactions` → `verify_duplicate_charge` → `issue_refund`) → **`COMPLETED`** (`REF-DF0C194E`, 3 PDF citations) for **`$0.003369`**.
+* **[PT] Brazil \$750 Dispute (`INV-9012`):** Cited `BR-POL-02 §2.1` → **`PENDING_HITL_APPROVAL` (`APR-F36DCD47`)** → supervisor resume → **`EXECUTED` (`REF-65F18FC3`)** for **`$0.002869`**.
+* **[SEC] Prompt Injection:** **`BLOCKED_GUARDRAIL`** in **`0.14 ms`** at **`$0.000000`**.
+
+### FastAPI Gateway & Interactive Ops Copilot UI ([`app.py`](../services/agent_orchestrator/app.py), [`static/index.html`](../services/agent_orchestrator/static/index.html))
+Exposes `/chat`, `/approvals`, `/approvals/{id}/approve`, `/approvals/{id}/reject`, `/ledger/refunds`, `/healthz`, OpenAPI Swagger (`/docs`), and a zero-build split-screen **Ops Copilot Web UI** at `/` featuring a live Tenant/Role switcher, 5 one-click multilingual/security presets, expandable OpenTelemetry span traces, a live Supervisor HITL Queue, and real-time bank ledger auditing. For regulated bank hardening (Shared VPC, PSC, Apigee X, VPC-SC, CMEK, Cloud SQL HA), see [`docs/ENTERPRISE_VPC_BLUEPRINT.md`](./ENTERPRISE_VPC_BLUEPRINT.md).
+
+---
+
+*Next section to be appended upon Module 3 completion: Automated Multilingual + OWASP Evaluation Gate (`golden_agent_evals.json`, Gemini 3.8 Flash Structured LLM-as-a-Judge, 3-Policy FinOps Matrix & GitHub Actions CI).*

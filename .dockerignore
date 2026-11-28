@@ -1,0 +1,13 @@
+# Never leak local credentials, virtualenvs, or caches into Cloud Run container images
+.git
+.gitignore
+.venv
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/core_ops/*.db
+data/local_index/vertex_vector_search_state.json

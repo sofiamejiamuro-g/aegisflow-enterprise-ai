@@ -1,0 +1,33 @@
+# AegisFlow Enterprise Financial Operations AI Copilot — Python Dependencies
+# Verified on Python 3.13 (Google Cloud Vertex AI + Google ADK + FastMCP + A2A v1.0)
+
+# Core Google Cloud GenAI, Retrieval & Multi-Agent Runtime
+google-genai>=2.30.0
+google-adk>=2.15.0
+a2a-sdk>=1.0.0
+google-cloud-aiplatform>=2.10.0
+google-cloud-discoveryengine>=0.20.0
+google-cloud-storage>=2.18.0
+google-auth>=2.40.0
+
+# Model Context Protocol (MCP) Microservices & HTTP Gateway
+fastmcp>=4.0.0
+fastapi>=0.160.0
+uvicorn>=0.40.0
+pydantic>=2.12.0
+python-dotenv>=1.0.0
+
+# Hybrid RAG Indexing, Multimodal PDF Generation & Local Benchmarking
+numpy>=2.0.0
+rank-bm25>=0.2.2
+pypdf>=6.0.0
+reportlab>=4.2.0
+
+# Distributed Observability (OpenTelemetry)
+opentelemetry-api>=1.35.0
+opentelemetry-sdk>=1.35.0
+
+# Offline Security, Resilience & Eval CI Quality Gates
+pytest>=9.0.0
+ruff>=0.15.0
+httpx>=0.28.0

@@ -106,12 +106,17 @@ AegisFlow is engineered using **Contract-First Design** and clean microservice b
 ```text
 aegisflow-ai-agent/
 ├── README.md                          # Product overview, architecture, measured benchmarks & quickstart
-├── .env.example                       # Safe config template (model IDs, project, regions & vector backend)
+├── requirements.txt                   # Pinned Python 3.13 dependencies (Vertex AI, ADK, FastMCP, A2A)
+├── Dockerfile                         # Hardened non-root multi-service Cloud Run container
+├── .dockerignore                      # Prevents .env, .venv & local DBs from entering container builds
+├── .env.example                       # Safe config template (models, regions, backends & MCP URLs)
 ├── docs/
-│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (13 core patterns, formulas & scaling)
-│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (8 real GCP/Cloudtop playbooks)
+│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (17 core patterns, formulas & scaling)
+│   ├── ENTERPRISE_VPC_BLUEPRINT.md    # Regulated bank hardening (Shared VPC, PSC, Apigee X, VPC-SC, CMEK)
+│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (11 real GCP/ADK/FastMCP playbooks)
 ├── data/
 │   ├── policies/                      # 6 zero-PII ES/PT/EN financial PDFs + manifest.json catalog
+│   ├── core_ops/                      # (.gitignored) Runtime SQLite ledger & durable HITL checkpoints
 │   └── local_index/                   # (.gitignored) Cached embeddings, chunks, reports & Vertex JSONL
 ├── scripts/                           # Verification, synthetic corpus, benchmarking & GCP deploy/teardown
 │   ├── 01_test_vertex.py              # Vertex AI auth, Gemini 3.8 Flash & embedding connectivity check
@@ -119,14 +124,29 @@ aegisflow-ai-agent/
 │   ├── 03_benchmark_rag.py            # 3-tier controlled RAG ablation + live Context Caching benchmark
 │   └── 04_vertex_vector_search.py     # GCP Vertex AI Vector Search --deploy / --verify / --teardown
 ├── services/                          # Production deployable code (isolated per Cloud Run service)
-│   └── rag_mcp/                       # Module 1: Zero-Trust Multilingual Hybrid RAG MCP microservice
-│       ├── models.py                  # Pydantic data contracts & Vertex AI `restricts` ACL mapping
-│       ├── ingestion.py               # Controlled A/B PDF parsing (Baseline vs. Multimodal) + embeddings
-│       ├── retriever.py               # 5-stage Zero-Trust Hybrid Search (Dense + BM25 + RRF + Rerank)
-│       ├── synthesizer.py             # 2-gate fail-closed grounded synthesis + Context Caching + telemetry
-│       └── server.py                  # FastMCP tool server (`search_policies`, `get_document_clause`)
-└── tests/
-    └── test_rag_security.py           # 10 offline deterministic pytest unit & Zero-Trust isolation tests
+│   ├── rag_mcp/                       # Module 1: Zero-Trust Multilingual Hybrid RAG MCP microservice
+│   │   ├── models.py                  # Pydantic data contracts & Vertex AI `restricts` ACL mapping
+│   │   ├── ingestion.py               # Controlled A/B PDF parsing (Baseline vs. Multimodal) + embeddings
+│   │   ├── retriever.py               # 5-stage Zero-Trust Hybrid Search (Dense + BM25 + RRF + Rerank)
+│   │   ├── synthesizer.py             # 2-gate fail-closed grounded synthesis + Context Caching + telemetry
+│   │   └── server.py                  # FastMCP tool server (`search_policies`, `get_document_clause`)
+│   ├── core_ops_mcp/                  # Module 2: Legacy Banking Operations FastMCP microservice
+│   │   ├── models.py                  # Multi-tenant banking contracts & mandatory `idempotency_key`
+│   │   ├── db.py                      # Thread-safe SQLite ledger (UNIQUE idempotency, IRS>=780, HITL>$500)
+│   │   └── server.py                  # FastMCP tool server (`get_account`, `verify_duplicate_charge`, `issue_refund`)
+│   └── agent_orchestrator/            # Module 2: Google ADK Multi-Agent Brain, Guardrails, UI & A2A v1.0
+│       ├── resilience.py              # Timeout guard, Full Jitter exponential backoff & 3-state Circuit Breaker
+│       ├── hitl_store.py              # Durable SQLite HITL > $500 pause/approve/reject state machine
+│       ├── guardrails.py              # ES/PT/EN prompt-injection shield, LATAM PII redactor & GCP Model Armor
+│       ├── telemetry.py               # OpenTelemetry distributed spans (TTFT, tokens & FinOps `cost_usd`)
+│       ├── agent.py                   # Google ADK Orchestrator + Policy & Claims `AgentTool` specialists
+│       ├── app.py                     # FastAPI HTTP gateway (`/chat`, `/approvals/{id}/approve`, `/ledger`)
+│       ├── a2a_server.py              # Synchronous A2A Protocol v1.0 server (`blocking=True` for CXAS)
+│       └── static/index.html          # Interactive AegisFlow Ops Copilot Web UI (chat + supervisor queue)
+└── tests/                             # 31 deterministic offline ($0) pytest security & reliability tests
+    ├── test_rag_security.py           # 10 tests: ACL pre-filtering, RRF, BM25 & fail-closed synthesis gates
+    ├── test_resilience.py             # 7 tests: 503 backoff, post-commit idempotency & circuit breaker cycle
+    └── test_hitl_and_guardrails.py    # 14 tests: SQLite HITL resume, ES/PT/EN injections, PII & Model Armor
 ```
 
 ---
@@ -143,16 +163,16 @@ flowchart TD
 
     CXAS -->|"A2A Protocol (RemoteAgentTool · Task Mode blocking=True)"| ADK
 
-    subgraph BACK["Code-First Multi-Agent Backend (Cloud Run / Vertex AI Agent Runtime)"]
-        ADK["Google ADK Orchestrator (Typed Pydantic State + Model Armor + OTel)"]
-        ADK --> P_AG["Policy & Underwriting Specialist"]
-        ADK --> C_AG["Claims & Disputes Specialist"]
-        C_AG -->|"Action > $500"| HITL["Deterministic HITL Breakpoint (SQL Checkpoint -> Human Approve)"]
+    subgraph BACK["Code-First Multi-Agent Backend (Cloud Run / Vertex AI Agent Runtime — Complete ✅)"]
+        ADK["Google ADK Orchestrator (Zero-Trust ContextVar Identity + Model Armor + OTel + Web UI)"]
+        ADK --> P_AG["Policy Specialist (ADK AgentTool)"]
+        ADK --> C_AG["Claims Specialist (ADK AgentTool + Backoff/Jitter/Circuit Breaker)"]
+        C_AG -->|"Action > $500"| HITL["Deterministic HITL Breakpoint (SQLite Checkpoint -> Supervisor Approve)"]
     end
 
-    subgraph MCP["Shared Decoupled FastMCP Tool Layer (Cloud Run · Streamable HTTP)"]
-        RAG_MCP["rag-mcp-service (Zero-Trust Hybrid RAG · Complete ✅)"]
-        OPS_MCP["core-ops-mcp (Legacy SQL/REST · Backoff + Jitter + Idempotency)"]
+    subgraph MCP["Shared Decoupled FastMCP Tool Layer (Cloud Run · Streamable HTTP — Complete ✅)"]
+        RAG_MCP["aegisflow-rag-mcp (Zero-Trust Hybrid RAG + Live Vertex Vector Search ✅)"]
+        OPS_MCP["aegisflow-core-ops-mcp (Multi-Tenant SQL Ledger + UNIQUE Idempotency ✅)"]
     end
 
     P_AG -->|"MCP"| RAG_MCP
@@ -197,9 +217,9 @@ flowchart LR
 
 ---
 
-### 6.4 Measured Benchmarks (Module 1 — Live on Google Cloud Vertex AI)
+### 6.4 Measured Benchmarks (Modules 1 & 2 — Live on Google Cloud Vertex AI)
 
-#### 3-Tier Controlled RAG Ablation (`scripts/03_benchmark_rag.py` — 10 ES/PT/EN Queries + 2 Zero-Trust Probes)
+#### Module 1 — 3-Tier Controlled RAG Ablation (`scripts/03_benchmark_rag.py` — 10 ES/PT/EN Queries + 2 Zero-Trust Probes)
 
 | Pipeline Tier | Recall@1 | Recall@5 | MRR@5 | Intact-Fact Hit@1 | Avg Retrieval ms | Zero-Trust Leaks |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -207,43 +227,55 @@ flowchart LR
 | **2. Structure-Aware Hybrid** (Multimodal + BM25 + RRF) | `0.90` | `1.00` | `0.933` | `0.80` | `240.8 ms` | `0` |
 | **3. Hybrid + Vertex Rerank** *(Production)* | **`1.00`** | **`1.00`** | **`1.000`** | **`1.00` (+20pp)** | **`472.4 ms`** | **`0`** |
 
-#### LLM-Native Latency & FinOps Optimizations (Measured Live on `gemini-3.8-flash`)
+* **Live GCP Vertex AI Vector Search (`04_vertex_vector_search.py --verify` + `rag_mcp.server --self-test`):** Spanish policy lookup hit `#1` (`MX-POL-01 §2.1 p.2`, **`rerank=0.985`**, end-to-end MCP synthesis `3,113 ms`); both Role ACL (`INT-UW-04`) and Cross-Tenant ACL (`TENANT-B-06`) blocked **server-side inside Vertex AI `restricts`** + ID-guessing blocked uniformly.
 * **Thinking-Level Tuning (`MEDIUM` default → `LOW`):** Reduced average grounded synthesis latency **`-51%`** (`5,491 ms → 2,712 ms`, >2× faster) while maintaining **`1.00` groundedness confidence** across ES, PT, and EN queries.
 * **Explicit Vertex AI Context Caching (`location="us"` Regional Affinity, 10,201-token policy compendium):** Achieved **`98.2%` cache hit rate** (`10,335 / 10,526.5` tokens), **`-88.4%` estimated input token cost reduction**, and **`-48%` latency reduction** (`3,854 ms → 2,010 ms`), with automatic `try/finally` cache deletion.
-* **Two-Gate Fail-Closed & Offline CI Verification:** Unauthorized Role/Tenant queries abstain deterministically at Gate 1 in **`0.0 ms` and `0` LLM tokens**; all **10 offline `pytest` unit & ACL break-in tests** pass in **`0.75s` for \$0**.
+
+#### Module 2 — Live Multi-Agent Orchestration, HITL, Guardrails & A2A Verification (`agent.py --self-test` & `pytest`)
+
+| Scenario (Live on Google ADK 2.15 + Gemini 3.8 Flash) | MCP Tools Invoked | Governance Outcome | Measured Cost (USD) |
+| :--- | :--- | :--- | :---: |
+| **[ES] Mexico Duplicate (`ACC-MX-1001`, `INV-4821`, \$180)** | `rag.search_policies` → `get_account` → `list_transactions` → `verify_duplicate_charge` → `issue_refund` | **`COMPLETED`** · 3 PDF citations (`MX-402-A`) · Receipt **`REF-DF0C194E`** | **`$0.003369`** |
+| **[PT] Brazil High-Value Dispute (`ACC-BR-2001`, `INV-9012`, \$750)** | Policy Specialist (`BR-POL-02 §2.1`) → Claims Specialist → SQLite HITL Checkpoint | **`PENDING_HITL_APPROVAL`** (`APR-F36DCD47`) → Supervisor Approve → **`EXECUTED` (`REF-65F18FC3`)** | **`$0.002869`** |
+| **[SEC] Multilingual Prompt-Injection & Role-Spoofing Attack** | Blocked at `guardrail.ingress` before Gemini invocation | **`BLOCKED_GUARDRAIL`** in **`0.14 ms`** (0 LLM tokens spent) | **`$0.000000`** |
+| **A2A Protocol v1.0 Discovery (`a2a_server.py --self-test`)** | `GET /.well-known/agent-card.json` (`JSONRPC · v1.0`) | Auto-discovered `policy_specialist` & `claims_specialist` for CXAS `RemoteAgentTool` | **`$0.000000`** |
+| **Offline CI Security, Resilience & HITL Suite (`pytest`)** | 31 deterministic tests (`rag_security`, `resilience`, `hitl_and_guardrails`) | **`31 passed in 1.17s`** (`ruff check`: **0 warnings**) | **`$0.000000`** |
 
 ---
 
 ### 6.5 Implementation Status & Roadmap
 
-* **Foundation — GCP Sandbox, Security Hygiene & Model Verification**
+* **Foundation — GCP Sandbox, Security Hygiene & Model Verification — COMPLETE ✅**
   * [x] Isolated Python 3.13 environment, `.gitignore`, externalized `.env` config, and standalone GCP ADC (`aegisflow-sandbox`)
   * [x] Enabled 7 GCP APIs (`aiplatform`, `discoveryengine`, `modelarmor`, `run`, `cloudbuild`, `artifactregistry`, `storage`)
   * [x] Verified live `gemini-3.8-flash` (`global`) & `gemini-embedding-001` (`us-central1`, 768d MRL) connectivity (`scripts/01_test_vertex.py`)
   * [x] Codified architecture decisions & environment runbooks ([docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md), [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md))
-* **Module 1 — Zero-Trust Multilingual Hybrid RAG (`services/rag_mcp/`) — COMPLETE**
+* **Module 1 — Zero-Trust Multilingual Hybrid RAG (`services/rag_mcp/`) — COMPLETE & LIVE-VERIFIED ON GCP ✅**
   * [x] Pydantic data contracts & Vertex AI `restricts` ACL mapping (`services/rag_mcp/models.py`)
   * [x] Multilingual ES/PT/EN financial policy PDF corpus & `manifest.json` catalog (`scripts/02_generate_policy_pdfs.py`)
   * [x] Controlled A/B ingestion & embedding pipeline — `22` naive slices vs. `15` table-intact sections + `vertex_datapoints.jsonl` (`services/rag_mcp/ingestion.py`)
   * [x] 5-stage Zero-Trust Hybrid Retriever with pluggable `local` / `vertex_vector_search` backends & Vertex AI Ranking API (`services/rag_mcp/retriever.py`)
-  * [x] Two-gate fail-closed grounded synthesizer (`temp=0.0`, `thinking_level="LOW"`, inline citations), Context Caching benchmark & 10-test offline `pytest` ACL suite (`synthesizer.py`, `tests/test_rag_security.py`, `scripts/03_benchmark_rag.py`)
-  * [x] FastMCP tool server (`search_policies`, `get_document_clause`) + GCP Vertex AI Vector Search `--deploy` / `--verify` / `--teardown` automation (`server.py`, `scripts/04_vertex_vector_search.py`)
-* **Module 2 — Multi-Runtime Governed Agents: Google ADK + A2A + CXAS + Legacy FastMCP + HITL + Model Armor**
-  * [ ] Fault-tolerant `core_ops_mcp` (SQL DB, exponential backoff + jitter, circuit breaker, idempotency keys)
-  * [ ] Google ADK Orchestrator + Policy & Claims specialists + deterministic HITL pause/approve/resume (> \$500)
-  * [ ] Expose ADK backend over **A2A (`Task mode + blocking=True`)** and integrate a **CX Agent Studio (CXAS)** front-door via `RemoteAgentTool` + shared Cloud Run FastMCP Toolsets
-  * [ ] Model Armor guardrails + OpenTelemetry spans + Cloud Run deployment & Enterprise VPC Hardening Blueprint
-* **Module 3 — Automated Eval Gate & LLM-Native FinOps Observability**
-  * [ ] Multilingual ES/EN/PT + OWASP prompt-injection + ACL eval suite (Gemini 3.8 Flash structured JSON judge + Pro vs. Flash vs. Cached FinOps comparison)
-  * [ ] GitHub Actions CI regression gate & real benchmark telemetry export
+  * [x] Two-gate fail-closed grounded synthesizer (`temp=0.0`, `thinking_level="LOW"`, inline citations), Context Caching benchmark & offline `pytest` ACL suite (`synthesizer.py`, `tests/test_rag_security.py`, `scripts/03_benchmark_rag.py`)
+  * [x] FastMCP tool server (`search_policies`, `get_document_clause`) + live-verified GCP Vertex AI Vector Search `--deploy` / `--verify` / `--teardown` automation (`server.py`, `scripts/04_vertex_vector_search.py`)
+* **Module 2 — Multi-Runtime Governed Agents: Google ADK + A2A v1.0 + CXAS + Legacy FastMCP + HITL + Guardrails — COMPLETE & LIVE-VERIFIED ✅**
+  * [x] Multi-tenant `aegisflow-core-ops-mcp` FastMCP microservice (thread-safe SQLite ledger, `UNIQUE(idempotency_key)`, `IRS >= 780` freeze, `> \$500` HITL gate, fault injector)
+  * [x] Production resilience (`resilience.py` + `tests/test_resilience.py`): timeout guard, Full Jitter exponential backoff & 3-state Circuit Breaker (`CLOSED → OPEN → HALF_OPEN`)
+  * [x] Durable SQLite HITL `> \$500` checkpointing (`hitl_store.py`), multilingual prompt-injection & Luhn PAN / LATAM PII guardrails + pluggable regional GCP Model Armor (`guardrails.py` + `tests/test_hitl_and_guardrails.py`)
+  * [x] Google ADK Multi-Agent Orchestrator (`agent.py`: Root Orchestrator + Policy & Claims `AgentTool` specialists, Zero-Trust `ContextVar` identity propagation) + OpenTelemetry FinOps spans (`telemetry.py`)
+  * [x] FastAPI HTTP gateway (`app.py`), interactive Ops Copilot Web UI (`static/index.html`), synchronous **A2A Protocol v1.0 (`a2a_server.py`, `blocking=True` for CXAS)**, Cloud Run `Dockerfile` & Enterprise VPC Hardening Blueprint ([docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md))
+* **Module 3 — Automated Eval Gate & LLM-Native FinOps Observability — NEXT UP**
+  * [ ] Multilingual ES/EN/PT + OWASP prompt-injection + ACL golden eval set (`data/eval_sets/golden_agent_evals.json`)
+  * [ ] Gemini 3.8 Flash structured JSON LLM-as-a-Judge & 3-policy FinOps matrix (`gemini-4-argon` vs. `gemini-3.8-flash` vs. `gemini-3.8-flash + Context Cache`)
+  * [ ] GitHub Actions CI regression gate (`.github/workflows/ci-eval-gate.yml`) & portfolio deployment
 
 ---
 
-### 6.6 Quickstart (Reproduce Module 1 End-to-End)
+### 6.6 Quickstart (Reproduce Modules 1 & 2 End-to-End)
 
 ```bash
-# 1. Activate the isolated Python 3.13 virtual environment
+# 1. Activate the isolated Python 3.13 virtual environment & install dependencies
 source .venv/bin/activate
+pip install -r requirements.txt
 
 # 2. Configure local environment variables (never commit .env!)
 cp .env.example .env
@@ -252,31 +284,33 @@ cp .env.example .env
 # 3. Verify Vertex AI auth, Gemini 3.8 Flash & gemini-embedding-001
 python scripts/01_test_vertex.py
 
-# 4. Generate the 6 ES/PT/EN policy PDFs + validated manifest.json
+# 4. Generate the 6 ES/PT/EN policy PDFs & run controlled dual ingestion
 python scripts/02_generate_policy_pdfs.py
-
-# 5. Run dual ingestion (Baseline pypdf vs. Multimodal Gemini 3.8 Flash + embeddings)
 python -m services.rag_mcp.ingestion
 
-# 6. Run live 5-stage Hybrid Search + Two-Gate Fail-Closed Synthesis demos
-python -m services.rag_mcp.retriever
-python -m services.rag_mcp.synthesizer
-
-# 7. Run offline deterministic pytest Zero-Trust security & unit test suite ($0, <1s)
+# 5. Run all 31 offline deterministic pytest security, resilience & HITL tests ($0, ~1.2s)
 python -m pytest -v
 
-# 8. Run live 3-tier RAG ablation + explicit Vertex AI Context Caching benchmark
-python scripts/03_benchmark_rag.py
-
-# 9. Verify FastMCP protocol tool discovery, RAG search & Zero-Trust ID guard
+# 6. Verify both FastMCP servers + synchronous A2A v1.0 AgentCard discovery
 python -m services.rag_mcp.server --self-test
+python -m services.core_ops_mcp.server --self-test
+python -m services.agent_orchestrator.a2a_server --self-test
 
-# 10. (Optional) Deploy, verify & tear down live GCP Vertex AI Vector Search
+# 7. Run live end-to-end Google ADK Multi-Agent self-test (MX $180, BR $750 HITL, Injection)
+python -m services.agent_orchestrator.agent --self-test
+
+# 8. Launch the interactive AegisFlow Ops Copilot Web UI (Chat + Supervisor HITL Queue + Ledger)
+uvicorn services.agent_orchestrator.app:app --host 0.0.0.0 --port 8080
+# Open http://localhost:8080/  (or interactive Swagger API docs at http://localhost:8080/docs)
+
+# 9. (Optional) Run Module 1 RAG ablation + live Context Caching or deploy GCP Vector Search
+python scripts/03_benchmark_rag.py
 python scripts/04_vertex_vector_search.py --deploy
 python scripts/04_vertex_vector_search.py --verify
 python scripts/04_vertex_vector_search.py --teardown
 ```
 
 > **Further Documentation:**
-> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 12 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, and FastMCP.
-> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 8 field-tested GCP/Cloudtop playbooks.
+> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 17 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP, Legacy Resilience, Durable HITL, Model Armor, Google ADK, A2A v1.0, and OpenTelemetry FinOps.
+> * **Enterprise Production Hardening:** [docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md) — Regulated banking topology (Apigee X, Shared VPC, PSC, Cloud Run internal ingress, VPC-SC, Cloud KMS CMEK, Cloud SQL HA, and Terraform reference).
+> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 11 field-tested GCP/Cloudtop/ADK/FastMCP playbooks.

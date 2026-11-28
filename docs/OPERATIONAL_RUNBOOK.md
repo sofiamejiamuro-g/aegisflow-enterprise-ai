@@ -112,11 +112,45 @@ flowchart TD
 
 ---
 
+### Playbook 9: `sqlite3.ProgrammingError: SQLite objects created in a thread can only be used in that same thread` Under FastMCP / AnyIO
+* **Layer:** Layer 1 (Local Runtime / Async Thread-Pool Concurrency).
+* **Observed Failure:** Running `services.agent_orchestrator.agent --self-test` with `CORE_OPS_DB_PATH=":memory:"` succeeded on `get_account` and then failed inside `issue_refund` with `ToolError: SQLite objects created in a thread can only be used in that same thread`.
+* **Root Cause:** FastMCP dispatches synchronous `@mcp.tool` handlers onto AnyIO’s background worker thread pool (`anyio.to_thread.run_sync`) to keep the asyncio event loop non-blocking. Because an in-memory SQLite database (`:memory:`) persists only across a shared connection, Worker Thread #2 attempted to access the connection instantiated on Worker Thread #1 while Python’s default `check_same_thread=True` was enabled.
+* **Resolution:** Open SQLite with `sqlite3.connect(self.db_path, check_same_thread=False)` and serialize connection access through a `threading.Lock()` context manager (`with self._connection() as conn:`) in both `services/core_ops_mcp/db.py` and `services/agent_orchestrator/hitl_store.py`. *(In enterprise production, replace SQLite with Cloud SQL for PostgreSQL connection pooling.)*
+
+---
+
+### Playbook 10: Google ADK 2.15 `AgentTool` Nested Runners & Zero-Trust Identity Propagation
+* **Layer:** Layer 1 / 3 (Multi-Agent Runtime State & Security).
+* **Key Architectural Finding:** In `google-adk 2.15+`, wrapping specialist `LlmAgent`s in `AgentTool` executes each child agent inside a fresh nested `Runner` (and cleans up nested sessions on exit). Meanwhile, placing `tenant_id` or `role` as LLM-visible tool arguments creates a prompt-injection privilege escalation vector.
+* **Resolution:**
+  1. Remove `tenant_id` and `role` completely from LLM-facing tool signatures (`search_policy_docs`, `lookup_customer_account`, `execute_governed_refund`, etc.).
+  2. Propagate verified `CallerClaims` and the active OpenTelemetry `TurnTracer` via an async-safe **`contextvars.ContextVar`** (`_TURN_CTX`) plus ADK session `state` fallback — automatically inherited across nested `AgentTool` coroutines without ever exposing identity claims to LLM parameter generation.
+
+---
+
+### Playbook 11: A2A SDK v1.x Breaking Imports & Regional Model Armor Endpoint Enforcement
+* **Layer:** Layer 1 & Layer 4 (SDK Packaging & Regional API Routing).
+* **Gotcha 1 (A2A SDK v1.x vs. v0.x):** Earlier A2A tutorials import `a2a.server.apps.A2AStarletteApplication` and `a2a.utils.new_agent_text_message`, which do not exist in **A2A SDK v1.x** (which migrated to protobuf `a2a.types.Part` + `TaskUpdater.new_agent_message` + `a2a.server.routes`). **Fix:** Build the Starlette server via Google ADK’s `google.adk.a2a.utils.agent_to_a2a.to_a2a(...)` paired with a synchronous `AgentExecutor` using `TaskUpdater` (`start_work` → `add_artifact` → `complete`), guaranteeing `blocking=True` compatibility with CX Agent Studio’s `RemoteAgentTool`.
+* **Gotcha 2 (Model Armor Regional Endpoint):** Like Vertex AI Context Caching, Google Cloud Model Armor rejects requests on the global endpoint (`modelarmor.googleapis.com`). Always route `:sanitizeUserPrompt` and `:sanitizeModelResponse` to the template’s matching regional/multi-regional endpoint (`https://modelarmor.<LOCATION>.rep.googleapis.com/v1/{template}:...`).
+
+---
+
 ## 4. Quick Diagnostic Commands
 
 ```bash
 # Runtime & environment verification
 which python && pip list
+
+# Full offline CI quality gate (linter + all 31 security, resilience & HITL unit tests, $0)
+ruff check services/ tests/ && python -m pytest -v
+
+# FastMCP + A2A v1.0 protocol self-tests
+python -m services.core_ops_mcp.server --self-test
+python -m services.agent_orchestrator.a2a_server --self-test
+
+# Live end-to-end Google ADK multi-agent self-test
+python -m services.agent_orchestrator.agent --self-test
 
 # GCP auth, project & quota-project verification
 gcloud config list
