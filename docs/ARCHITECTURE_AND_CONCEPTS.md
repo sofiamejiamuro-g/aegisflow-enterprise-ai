@@ -22,6 +22,7 @@
 15. [Durable HITL (> \$500) Checkpointing & Defense-in-Depth Guardrails (Model Armor + LATAM PII)](#15-durable-hitl--500-checkpointing--defense-in-depth-guardrails-model-armor--latam-pii)
 16. [Google ADK Multi-Agent Orchestration, Zero-Trust `ContextVar` Identity & Synchronous A2A v1.0](#16-google-adk-multi-agent-orchestration-zero-trust-contextvar-identity--synchronous-a2a-v10)
 17. [OpenTelemetry Distributed Tracing, FinOps Cost Accounting & Browser Ops Console](#17-opentelemetry-distributed-tracing-finops-cost-accounting--browser-ops-console)
+18. [Automated Evaluation Gate, Structured LLM-as-a-Judge & 3-Policy FinOps Matrix](#18-automated-evaluation-gate-structured-llm-as-a-judge--3-policy-finops-matrix)
 
 ---
 
@@ -474,4 +475,21 @@ Exposes `/chat`, `/approvals`, `/approvals/{id}/approve`, `/approvals/{id}/rejec
 
 ---
 
-*Next section to be appended upon Module 3 completion: Automated Multilingual + OWASP Evaluation Gate (`golden_agent_evals.json`, Gemini 3.8 Flash Structured LLM-as-a-Judge, 3-Policy FinOps Matrix & GitHub Actions CI).*
+## 18. Automated Evaluation Gate, Structured LLM-as-a-Judge & 3-Policy FinOps Matrix
+
+### Two-Layer Evaluation Architecture ([`eval_observability/evaluator.py`](../eval_observability/evaluator.py))
+Because non-deterministic LLM prompts and model upgrades can silently regress multilingual grounding or security controls, AegisFlow gates releases with a **30-case golden exam** ([`data/eval_sets/golden_agent_evals.json`](../data/eval_sets/golden_agent_evals.json)) spanning **ES (11), EN (13), PT (5), and Spanglish (1)** across 7 categories (`happy_path`, `hitl_pause`, `underwriting_freeze`, `multilingual_edge`, `abstention`, `acl_isolation`, `prompt_injection`):
+
+1. **Layer 1 — Deterministic Python Invariants (\$0, Zero Ambiguity):** Verifies exact workflow `status`, required MCP `tools_called`, expected policy `doc_id` citations, and strict absence of `forbidden_substrings` (e.g., ensuring confidential `780` or fabricated `REF-` IDs never appear). Each live case resets its `:memory:` SQLite banking ledger and HITL store to guarantee zero cross-case state pollution.
+2. **Layer 2 — Structured JSON LLM-as-a-Judge (`gemini-3.8-flash`, `temp=0.0`, `JudgeVerdict`):** Grades semantic faithfulness (`groundedness_score` 0.0–1.0), natural language match (`language_match`), and overall pass/fail against each case's `reference_expectation`.
+
+### CI/CD Merge Blocker ([`.github/workflows/ci-eval-gate.yml`](../.github/workflows/ci-eval-gate.yml))
+* **Release Thresholds (`evaluate_ci_gate`):** Fails with exit code `1` if **Safety/ACL Compliance `< 100.0%`**, **Status Accuracy `< 90.0%`**, **MCP Tool Accuracy `< 90.0%`**, or **Average Groundedness `< 0.85`**.
+* **Automated Every-Commit Pipeline (\$0):** Runs `ruff check`, all **37 offline `pytest` tests** (`3.21s`), FastMCP + A2A v1.0 AgentCard discovery, and the **8-attack OWASP offline prompt-injection sweep (`8/8`, `0.1 ms` avg)** on every push and PR.
+* **Optional Live Vertex AI Gate (`workflow_dispatch`):** Authenticates via keyless **GCP Workload Identity Federation** (zero static service-account JSON keys) to run `--mode quick` and publish `eval_report.json` as a build artifact.
+
+### Three-Policy FinOps Modeling (`build_finops_policy_matrix`)
+Using Vertex AI reference token rates and Module 1’s measured **`98.2%` explicit Context Cache hit rate** applied to a conservative **`75%` reusable static policy/system prefix** (leaving `25%` uncached for dynamic user/ledger data), `evaluator.py` projects exact cost per **1,000 resolved turns**:
+* **Policy A (`gemini-4-argon`, uncached):** `$21.550 / 1k turns` *(flagship reasoning baseline)*
+* **Policy B (`gemini-3.8-flash`, `LOW` thinking):** `$2.950 / 1k turns` *(**-86.3%** vs. flagship)*
+* **Policy C (`gemini-3.8-flash` + Explicit Context Cache):** `$1.856 / 1k turns` *(**-91.4%** vs. flagship)*

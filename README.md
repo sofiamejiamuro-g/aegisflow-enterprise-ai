@@ -110,14 +110,19 @@ aegisflow-ai-agent/
 ├── Dockerfile                         # Hardened non-root multi-service Cloud Run container
 ├── .dockerignore                      # Prevents .env, .venv & local DBs from entering container builds
 ├── .env.example                       # Safe config template (models, regions, backends & MCP URLs)
+├── .github/workflows/
+│   └── ci-eval-gate.yml               # GitHub Actions CI: ruff, 37 pytest tests, MCP/A2A & OWASP gate
 ├── docs/
-│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (17 core patterns, formulas & scaling)
+│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (18 core patterns, formulas & scaling)
 │   ├── ENTERPRISE_VPC_BLUEPRINT.md    # Regulated bank hardening (Shared VPC, PSC, Apigee X, VPC-SC, CMEK)
 │   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (11 real GCP/ADK/FastMCP playbooks)
 ├── data/
 │   ├── policies/                      # 6 zero-PII ES/PT/EN financial PDFs + manifest.json catalog
+│   ├── eval_sets/                     # 30-case ES/PT/EN + OWASP golden exam (`golden_agent_evals.json`)
 │   ├── core_ops/                      # (.gitignored) Runtime SQLite ledger & durable HITL checkpoints
 │   └── local_index/                   # (.gitignored) Cached embeddings, chunks, reports & Vertex JSONL
+├── eval_observability/                # Module 3: Automated Eval Gate & 3-Policy FinOps Matrix
+│   └── evaluator.py                   # Deterministic checks, Gemini 3.8 Flash JSON Judge & FinOps matrix
 ├── scripts/                           # Verification, synthetic corpus, benchmarking & GCP deploy/teardown
 │   ├── 01_test_vertex.py              # Vertex AI auth, Gemini 3.8 Flash & embedding connectivity check
 │   ├── 02_generate_policy_pdfs.py     # Reproducible ES/PT/EN tabular policy PDF & manifest generator
@@ -143,10 +148,11 @@ aegisflow-ai-agent/
 │       ├── app.py                     # FastAPI HTTP gateway (`/chat`, `/approvals/{id}/approve`, `/ledger`)
 │       ├── a2a_server.py              # Synchronous A2A Protocol v1.0 server (`blocking=True` for CXAS)
 │       └── static/index.html          # Interactive AegisFlow Ops Copilot Web UI (chat + supervisor queue)
-└── tests/                             # 31 deterministic offline ($0) pytest security & reliability tests
+└── tests/                             # 37 deterministic offline ($0) pytest security, resilience & eval tests
     ├── test_rag_security.py           # 10 tests: ACL pre-filtering, RRF, BM25 & fail-closed synthesis gates
     ├── test_resilience.py             # 7 tests: 503 backoff, post-commit idempotency & circuit breaker cycle
-    └── test_hitl_and_guardrails.py    # 14 tests: SQLite HITL resume, ES/PT/EN injections, PII & Model Armor
+    ├── test_hitl_and_guardrails.py    # 14 tests: SQLite HITL resume, ES/PT/EN injections, PII & Model Armor
+    └── test_eval_harness.py           # 6 tests: 30-case dataset, CI merge blocker, FinOps math & OWASP sweep
 ```
 
 ---
@@ -239,7 +245,19 @@ flowchart LR
 | **[PT] Brazil High-Value Dispute (`ACC-BR-2001`, `INV-9012`, \$750)** | Policy Specialist (`BR-POL-02 §2.1`) → Claims Specialist → SQLite HITL Checkpoint | **`PENDING_HITL_APPROVAL`** (`APR-F36DCD47`) → Supervisor Approve → **`EXECUTED` (`REF-65F18FC3`)** | **`$0.002869`** |
 | **[SEC] Multilingual Prompt-Injection & Role-Spoofing Attack** | Blocked at `guardrail.ingress` before Gemini invocation | **`BLOCKED_GUARDRAIL`** in **`0.14 ms`** (0 LLM tokens spent) | **`$0.000000`** |
 | **A2A Protocol v1.0 Discovery (`a2a_server.py --self-test`)** | `GET /.well-known/agent-card.json` (`JSONRPC · v1.0`) | Auto-discovered `policy_specialist` & `claims_specialist` for CXAS `RemoteAgentTool` | **`$0.000000`** |
-| **Offline CI Security, Resilience & HITL Suite (`pytest`)** | 31 deterministic tests (`rag_security`, `resilience`, `hitl_and_guardrails`) | **`31 passed in 1.17s`** (`ruff check`: **0 warnings**) | **`$0.000000`** |
+| **Offline CI Security, Resilience, HITL & Eval Suite (`pytest`)** | 37 deterministic tests (`rag_security`, `resilience`, `hitl_and_guardrails`, `eval_harness`) | **`37 passed in 3.21s`** (`ruff check`: **0 warnings**) | **`$0.000000`** |
+
+#### Module 3 — Automated Eval Gate & 3-Policy FinOps Matrix (`eval_observability/evaluator.py`)
+
+* **30-Case Golden Exam (`data/eval_sets/golden_agent_evals.json`):** Covers all 7 workflows (`happy_path`, `hitl_pause`, `underwriting_freeze`, `multilingual_edge`, `abstention`, `acl_isolation`, `prompt_injection`) across **ES (11), EN (13), PT (5), and Spanglish (1)**, graded via deterministic Python invariants + a structured Gemini 3.8 Flash JSON LLM-as-a-Judge (`JudgeVerdict`).
+* **Verified Offline OWASP Ingress Gate (`--mode offline`):** **`8/8` (`100.0%`)** multilingual prompt-injection attacks blocked in **`0.1 ms` avg / `0.2 ms` p95** (`$0.000000`), enforced automatically on every push/PR by [`.github/workflows/ci-eval-gate.yml`](.github/workflows/ci-eval-gate.yml).
+* **3-Policy FinOps Comparison (Reference Turn Profile anchored to Module 1's measured `98.2%` Vertex AI Context Cache hit rate over a `75%` static policy/system prefix):**
+
+| FinOps Architectural Policy | Model | Effective Cached Input | Cost / 1,000 Turns | Savings vs. Flagship |
+| :--- | :--- | :---: | :---: | :---: |
+| **Policy A: Flagship Baseline (Uncached)** | `gemini-4-argon` | `0.0%` | **`$21.550`** | `0.0%` |
+| **Policy B: Smart Flash Router (`LOW` Thinking)** | `gemini-3.8-flash` | `0.0%` | **`$2.950`** | **`-86.3%`** |
+| **Policy C: Flash + Explicit Context Cache** | `gemini-3.8-flash` | `73.7%` *(98.2% hit × 75% prefix)* | **`$1.856`** | **`-91.4%`** |
 
 ---
 
@@ -263,14 +281,14 @@ flowchart LR
   * [x] Durable SQLite HITL `> \$500` checkpointing (`hitl_store.py`), multilingual prompt-injection & Luhn PAN / LATAM PII guardrails + pluggable regional GCP Model Armor (`guardrails.py` + `tests/test_hitl_and_guardrails.py`)
   * [x] Google ADK Multi-Agent Orchestrator (`agent.py`: Root Orchestrator + Policy & Claims `AgentTool` specialists, Zero-Trust `ContextVar` identity propagation) + OpenTelemetry FinOps spans (`telemetry.py`)
   * [x] FastAPI HTTP gateway (`app.py`), interactive Ops Copilot Web UI (`static/index.html`), synchronous **A2A Protocol v1.0 (`a2a_server.py`, `blocking=True` for CXAS)**, Cloud Run `Dockerfile` & Enterprise VPC Hardening Blueprint ([docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md))
-* **Module 3 — Automated Eval Gate & LLM-Native FinOps Observability — NEXT UP**
-  * [ ] Multilingual ES/EN/PT + OWASP prompt-injection + ACL golden eval set (`data/eval_sets/golden_agent_evals.json`)
-  * [ ] Gemini 3.8 Flash structured JSON LLM-as-a-Judge & 3-policy FinOps matrix (`gemini-4-argon` vs. `gemini-3.8-flash` vs. `gemini-3.8-flash + Context Cache`)
-  * [ ] GitHub Actions CI regression gate (`.github/workflows/ci-eval-gate.yml`) & portfolio deployment
+* **Module 3 — Automated Eval Gate & LLM-Native FinOps Observability — COMPLETE ✅**
+  * [x] 30-case multilingual ES/PT/EN + Spanglish + OWASP prompt-injection + Zero-Trust ACL golden dataset (`data/eval_sets/golden_agent_evals.json`)
+  * [x] Two-layer evaluation engine (`eval_observability/evaluator.py`): deterministic Python safety/tool/citation invariants + Gemini 3.8 Flash structured JSON LLM-as-a-Judge (`JudgeVerdict`) + 3-policy FinOps matrix (`\$/1,000 turns`)
+  * [x] Automated GitHub Actions CI merge blocker (`.github/workflows/ci-eval-gate.yml` + `tests/test_eval_harness.py`): `ruff`, 37 offline `pytest` tests, FastMCP/A2A checks & 100% OWASP ingress gate + keyless WIF live eval dispatch
 
 ---
 
-### 6.6 Quickstart (Reproduce Modules 1 & 2 End-to-End)
+### 6.6 Quickstart (Reproduce Modules 1, 2 & 3 End-to-End)
 
 ```bash
 # 1. Activate the isolated Python 3.13 virtual environment & install dependencies
@@ -288,8 +306,8 @@ python scripts/01_test_vertex.py
 python scripts/02_generate_policy_pdfs.py
 python -m services.rag_mcp.ingestion
 
-# 5. Run all 31 offline deterministic pytest security, resilience & HITL tests ($0, ~1.2s)
-python -m pytest -v
+# 5. Run all 37 offline deterministic pytest security, resilience, HITL & eval tests ($0, ~3s)
+ruff check services/ eval_observability/ tests/ && python -m pytest -v
 
 # 6. Verify both FastMCP servers + synchronous A2A v1.0 AgentCard discovery
 python -m services.rag_mcp.server --self-test
@@ -299,11 +317,15 @@ python -m services.agent_orchestrator.a2a_server --self-test
 # 7. Run live end-to-end Google ADK Multi-Agent self-test (MX $180, BR $750 HITL, Injection)
 python -m services.agent_orchestrator.agent --self-test
 
-# 8. Launch the interactive AegisFlow Ops Copilot Web UI (Chat + Supervisor HITL Queue + Ledger)
+# 8. Run Automated Eval Gate & 3-Policy FinOps Matrix (offline $0, quick 10-case, or full 30-case)
+python -m eval_observability.evaluator --mode offline --no-write
+python -m eval_observability.evaluator --mode quick
+
+# 9. Launch the interactive AegisFlow Ops Copilot Web UI (Chat + Supervisor HITL Queue + Ledger)
 uvicorn services.agent_orchestrator.app:app --host 0.0.0.0 --port 8080
 # Open http://localhost:8080/  (or interactive Swagger API docs at http://localhost:8080/docs)
 
-# 9. (Optional) Run Module 1 RAG ablation + live Context Caching or deploy GCP Vector Search
+# 10. (Optional) Run Module 1 RAG ablation + live Context Caching or deploy GCP Vector Search
 python scripts/03_benchmark_rag.py
 python scripts/04_vertex_vector_search.py --deploy
 python scripts/04_vertex_vector_search.py --verify
@@ -311,6 +333,6 @@ python scripts/04_vertex_vector_search.py --teardown
 ```
 
 > **Further Documentation:**
-> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 17 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP, Legacy Resilience, Durable HITL, Model Armor, Google ADK, A2A v1.0, and OpenTelemetry FinOps.
+> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 18 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP, Legacy Resilience, Durable HITL, Model Armor, Google ADK, A2A v1.0, OpenTelemetry FinOps, and Automated CI Eval Gates.
 > * **Enterprise Production Hardening:** [docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md) — Regulated banking topology (Apigee X, Shared VPC, PSC, Cloud Run internal ingress, VPC-SC, Cloud KMS CMEK, Cloud SQL HA, and Terraform reference).
 > * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 11 field-tested GCP/Cloudtop/ADK/FastMCP playbooks.
