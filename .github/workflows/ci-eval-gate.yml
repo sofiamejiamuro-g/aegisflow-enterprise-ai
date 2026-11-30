@@ -1,0 +1,93 @@
+name: AegisFlow CI Security, Resilience & Eval Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_live_eval:
+        description: "Run live Vertex AI quick eval (requires GCP Workload Identity Federation secrets)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+jobs:
+  offline-quality-and-security-gate:
+    name: Lint + Offline Zero-Trust / Resilience / HITL / OWASP CI Gate ($0)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Static lint check (ruff)
+        run: ruff check services/ eval_observability/ tests/
+
+      - name: Run deterministic offline security, resilience, HITL & eval unit tests
+        run: pytest -v
+
+      - name: Verify FastMCP Core Operations & A2A v1.0 AgentCard discovery
+        run: |
+          python -m services.core_ops_mcp.server --self-test
+          GCP_PROJECT_ID=ci-offline-placeholder python -m services.agent_orchestrator.a2a_server --self-test
+
+      - name: Run Offline OWASP Prompt-Injection CI Eval Gate
+        run: python -m eval_observability.evaluator --mode offline --no-write
+
+  live-vertex-eval-gate:
+    name: Live Vertex AI Multilingual Eval & FinOps Gate (Optional Manual Dispatch)
+    needs: offline-quality-and-security-gate
+    if: github.event_name == 'workflow_dispatch' && inputs.run_live_eval == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Authenticate to Google Cloud (Keyless Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_EVAL_SERVICE_ACCOUNT }}
+
+      - name: Run Live Vertex AI Quick Eval Suite & Upload FinOps Report
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_LOCATION: us-central1
+          GENAI_LOCATION: global
+          GENAI_MODEL: gemini-3.8-flash
+          VECTOR_BACKEND: local
+        run: python -m eval_observability.evaluator --mode quick
+
+      - name: Upload Evaluation & FinOps Report Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aegisflow-eval-report
+          path: data/eval_sets/eval_report.json

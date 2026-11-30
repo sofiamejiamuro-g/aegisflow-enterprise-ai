@@ -11,7 +11,7 @@
 4. [Structure-Aware Multimodal PDF Parsing vs. Naive Fixed Chunking](#4-structure-aware-multimodal-pdf-parsing-vs-naive-fixed-chunking)
 5. [Google Cloud Model & Embedding Architecture (2026 Stack)](#5-google-cloud-model--embedding-architecture-2026-stack)
 6. [5-Stage Zero-Trust Hybrid Retrieval Pipeline](#6-5-stage-zero-trust-hybrid-retrieval-pipeline)
-7. [Pluggable Vector Backends & Cloud FinOps Hygiene](#7-pluggable-vector-backends--cloud-finops-hygiene)
+7. [Pluggable Vector Backends, Scaling Reality Check & Cloud FinOps Hygiene](#7-pluggable-vector-backends-scaling-reality-check--cloud-finops-hygiene)
 8. [Evaluation Methodology & Measured Module 1 Benchmarks](#8-evaluation-methodology--measured-module-1-benchmarks)
 9. [Two-Gate Fail-Closed Grounded Synthesis & Existence-Leak Prevention](#9-two-gate-fail-closed-grounded-synthesis--existence-leak-prevention)
 10. [Thinking-Model Latency & Cost Optimization (`thinking_level`)](#10-thinking-model-latency--cost-optimization-thinking_level)
@@ -23,6 +23,7 @@
 16. [Google ADK Multi-Agent Orchestration, Zero-Trust `ContextVar` Identity & Synchronous A2A v1.0](#16-google-adk-multi-agent-orchestration-zero-trust-contextvar-identity--synchronous-a2a-v10)
 17. [OpenTelemetry Distributed Tracing, FinOps Cost Accounting & Browser Ops Console](#17-opentelemetry-distributed-tracing-finops-cost-accounting--browser-ops-console)
 18. [Automated Evaluation Gate, Structured LLM-as-a-Judge & 3-Policy FinOps Matrix](#18-automated-evaluation-gate-structured-llm-as-a-judge--3-policy-finops-matrix)
+19. [Container Packaging (Dockerfile), Live vs. Blueprint Status, Enterprise VPC Primer & Quick Glossary](#19-container-packaging-dockerfile-live-vs-blueprint-status-enterprise-vpc-primer--quick-glossary)
 
 ---
 
@@ -177,9 +178,20 @@ Chunks ranked highly by **both** semantic meaning and exact keyword match automa
 ### Policy-Code-Aware BM25 Tokenization
 `tokenize_for_bm25()` preserves Spanish/Portuguese diacritics (`á, é, í, ó, ú, ñ, ç, ã, õ`), strips punctuation, and expands hyphenated policy identifiers (e.g., `MX-402-B` indexes `mx-402-b`, `mx-402`, `mx`, `402`, `b`) so parent-code queries (`"MX-402"`) reliably retrieve sub-tier rows (`"MX-402-A"`, `"MX-402-B"`).
 
+### Bi-Encoder (Vector Search) vs. Cross-Encoder Reranking (Vertex AI Ranking API)
+* **Bi-Encoder (Stage 2 — Fast Screening):** Encodes the **query** and each **chunk** *separately* into vectors and compares them via dot product. Fast across millions of chunks, but because it never reads `(query, chunk)` together, it can confuse near-identical policy tiers (`MX-402-A` vs. `MX-402-B`) or return high cosine similarity on the wrong bank's refund table.
+* **Cross-Encoder (Stage 5 — Final Interview):** Calls Google Cloud's stateless Discovery Engine `RankServiceClient` (`semantic-ranker-default@latest`, no pre-indexing required) on only the **top ~12 RRF finalists** (`candidate_pool=12`, capped at `content[:3500]` to fit the ~1,024-token per-record limit). Because every query token attends directly to every chunk token, it outputs calibrated `0.0–1.0` relevance scores that perform **two distinct jobs** in AegisFlow:
+  1. **Rank `#1` precision:** Lifts Intact-Fact Hit@1 from `0.80` → **`1.00` (+20pp)** for `~230 ms` of added latency.
+  2. **Calibrated Gate 1 fail-closed cutoff:** Allows `synthesizer.py` to deterministically refuse (`top_rerank < 0.55`) *before* calling Gemini whenever the retrieved chunks do not genuinely answer the user's question (0 LLM tokens spent, 0 existence leak).
+
 ---
 
-## 7. Pluggable Vector Backends & Cloud FinOps Hygiene
+## 7. Pluggable Vector Backends, Scaling Reality Check & Cloud FinOps Hygiene
+
+### Two-Storage Architecture: Deploy Time vs. Query Time
+Running [`services/rag_mcp/ingestion.py`](../services/rag_mcp/ingestion.py) writes **all three artifacts locally first** (`data/local_index/<strategy>/`: `chunks.json`, `embeddings.npy`, and `vertex_datapoints.jsonl`) — nothing is uploaded to GCP during ingestion. Cloud storage only happens when running [`scripts/04_vertex_vector_search.py --deploy`](../scripts/04_vertex_vector_search.py):
+* **Deploy time (GCS is staging-only):** `--deploy` uploads `vertex_datapoints.jsonl` to GCS (`datapoints.json`) strictly so **Vertex AI Vector Search** can stream and compile it into a managed `MatchingEngineIndex` (`contents_delta_uri`) and deploy it onto a live `MatchingEngineIndexEndpoint`.
+* **Query time (MCP never reads GCS):** When `VECTOR_BACKEND=vertex_vector_search`, `rag_mcp` (`HybridRetriever._dense_search_vertex()`) queries the live **Index Endpoint** (`find_neighbors()`), receives only authorized `chunk_id`s + distances, and hydrates the full text from `chunks.json` (`self.chunk_by_id`).
 
 ### How Vertex AI Vector Search Stores Data (`vertex_datapoints.jsonl`)
 Vertex AI Vector Search ingests **JSON Lines (`.jsonl`)** files staged in Google Cloud Storage (1 JSON datapoint per line for distributed streaming):
@@ -193,12 +205,27 @@ Vertex AI Vector Search ingests **JSON Lines (`.jsonl`)** files staged in Google
   ]
 }
 ```
-Vector Search stores **IDs, vectors, and `restricts` filters only** (not full text). At query time, returned chunk IDs are hydrated in $O(1)$ from the document store (`chunk_by_id` locally; Cloud SQL / Firestore / BigQuery in large-scale deployments).
+Vector Search stores **IDs, vectors, and `restricts` filters only** (not full text). At query time, returned chunk IDs are hydrated in $O(1)$ from the document store (`chunk_by_id` locally; Cloud SQL / AlloyDB / Firestore / Spanner in large-scale deployments).
 
-### Cost-Aware Pluggable Architecture
-Vertex AI Vector Search separates the stored **Index** from the live **Index Endpoint** (VM shards billed per hour while deployed). Abstracting dense search behind `VectorBackend = Literal["local", "vertex_vector_search"]` provides:
+### Scaling Reality Check: `local` vs. `vertex_vector_search` at Large Data Scale
+| Dimension | `local` (`embeddings.npy`) | `vertex_vector_search` (GCP) |
+| :--- | :--- | :--- |
+| **Sweet Spot** | `< 50k` chunks (dev, offline CI, small static corpora) | `100k` to **billions** of chunks |
+| **RAM Footprint** | Full matrix loads into every container (`~3 KB` per 768d `float32` chunk → `1M` chunks = `~3 GB` RAM **per Cloud Run replica**) | Stored on dedicated sharded Vertex AI VMs; app containers stay lightweight |
+| **Search Speed** | Exact `O(N)` CPU matrix scan (`sub_matrix @ query_vec`) — slows linearly | Managed **ScaNN (`Tree-AH`)** approximate search stays millisecond-fast |
+| **Document Updates** | Requires rewriting `.npy` and restarting/reloading every container | Supports incremental **Stream Updates** (`upsert` / `remove` single datapoints) |
+| **Idle Billing** | `$0` | Hourly always-on VM shard billing (`min_replica_count=1` cannot scale to zero) |
+
+**Four Production Upgrades Needed Beyond This Pilot (`1M+` Chunks):**
+1. **Brute Force → ScaNN (`Tree-AH`):** Swap `create_brute_force_index` in `04_vertex_vector_search.py` to `create_tree_ah_index` with autoscaling shards.
+2. **Batch Snapshot → Streaming Upserts:** Replace full `datapoints.json` uploads with GCS Eventarc + SHA-256 hashing calling streaming `upsert_datapoints` / `remove_datapoints`.
+3. **Skip Local RAM Artifacts (`chunks.json` / `embeddings.npy`):** In `retriever.py.__init__()`, avoid loading `embeddings.npy` in cloud mode and hydrate chunk text on demand from **Cloud SQL / AlloyDB / Firestore / Spanner** instead of loading all of `chunks.json` into container RAM.
+4. **Replace Per-Query In-Memory BM25:** The pilot rebuilds `BM25Okapi(allowed_corpus)` in RAM on each query (microseconds for 15 chunks; unviable at 1M chunks). At enterprise scale, replace local `rank_bm25` with **Vertex AI Vector Search native Hybrid Search** (dense + sparse vectors in one index) or **AlloyDB / Cloud SQL (`pgvector` + PostgreSQL Full-Text Search)** / **OpenSearch**.
+
+### Cost-Aware Pluggable Architecture & Why `--teardown` Exists
+Unlike pay-per-token Gemini API calls, Vertex AI Vector Search separates the stored **Index** (pennies) from the live **Index Endpoint** (always-on `e2-standard-2` VM shards billed **24/7 by the hour** even at zero traffic). Abstracting dense search behind `VectorBackend = Literal["local", "vertex_vector_search"]` provides:
 * **\$0 rapid iteration & CI testing:** Fast unit tests and GitHub Actions run against `backend="local"` without maintaining a 24/7 cloud shard.
-* **1-line cloud promotion & teardown discipline:** Production deployments switch to `backend="vertex_vector_search"` with an accompanying teardown script to undeploy endpoints during idle sandbox periods.
+* **1-line cloud promotion & FinOps off-switch:** Production banks keep the endpoint deployed 24/7; in sandbox/dev environments, `04_vertex_vector_search.py --teardown` calls `undeploy_all()` to stop hourly VM billing immediately (`$0` compute) while preserving GCS vectors and the compiled Index for fast redeployment.
 
 ---
 
@@ -291,6 +318,13 @@ Exposing Module 1 over **FastMCP** (`streamable-http` for Cloud Run, `stdio` for
 * **`search_policies(...)`:** Auto-generates JSON schemas from Python type hints (`Role`, `str`, `int`) and executes the full Zero-Trust Hybrid RAG + Fail-Closed pipeline.
 * **`get_document_clause(...)`:** Enables verbatim citation auditing while enforcing **Zero-Trust ID-guessing defense** (`chunk.is_authorized_for(claims)` returns a uniform `{"found": false}` for both nonexistent and unauthorized chunk IDs).
 * **`@lru_cache(maxsize=1)` singleton:** Loads index artifacts once per container lifecycle for low-latency Cloud Run serving without slowing down unit-test imports.
+
+### MCP vs. FastMCP — and Why MCP Instead of a Plain REST API for Tools
+* **MCP vs. FastMCP (Protocol vs. Framework):** **MCP (Model Context Protocol)** is the open standard/protocol (like HTTP/REST) defining how AI agents discover tools, inspect JSON schemas, and invoke them via JSON-RPC over `streamable-http` or `stdio`. **FastMCP** (`fastmcp` Python library) is the developer framework (like FastAPI) that turns typed `@mcp.tool` Python functions into a compliant MCP server with automatic schema generation and transport handling. Any MCP client can call it without knowing it was built with FastMCP.
+* **Why `rag_mcp` & `core_ops_mcp` use MCP while `app.py` uses REST:**
+  * **REST APIs (`services/agent_orchestrator/app.py`)** serve **human browsers, mobile portals, and traditional web frontends** (`/chat`, `/approvals/{id}/approve`, `/ledger/refunds`).
+  * **MCP servers (`rag_mcp`, `core_ops_mcp`)** serve **AI agents** across multiple runtimes (Google ADK, CX Agent Studio, Gemini Enterprise) — enabling plug-and-play `list_tools` auto-discovery, one shared governance/ACL/idempotency boundary, and seamless switching between in-process local execution (`$0` tests) and remote Cloud Run HTTPS URLs (`RAG_MCP_URL`, `CORE_OPS_MCP_URL`).
+  * **Real-world bank pattern:** You do **not** delete a bank's legacy REST/SOAP/mainframe banking API. Instead, `aegisflow-core-ops-mcp` acts as a thin, governed **AI-facing MCP adapter** sitting in front of the bank's existing legacy REST API (simulated here by SQLite in `db.py`).
 
 ### Vertex AI Vector Search Deployment Lifecycle, Zero-Trust `restricts` & FinOps Automation ([`scripts/04_vertex_vector_search.py`](../scripts/04_vertex_vector_search.py))
 
@@ -417,7 +451,7 @@ stateDiagram-v2
 ```
 
 1. **Per-Call Timeout Guard (`asyncio.wait_for`):** Cancels stalled legacy banking API sockets cleanly before they starve worker pools.
-2. **Exponential Backoff with Full Jitter:** Retries **only** transient faults (`TransientBankingError` HTTP `429`/`503`/`504`, `TimeoutError`, `ConnectionError`) using $\text{delay} = \text{Uniform}\!\left(0,\;\min(\text{max\_delay},\; \text{base\_delay} \cdot 2^{\text{attempt}})\right)$ to eliminate thundering-herd retry storms. Permanent validation errors (`ValueError`) fail immediately on Attempt #1 without tripping the breaker.
+2. **Exponential Backoff with Full Jitter:** Retries **only** transient faults (`TransientBankingError` HTTP `429`/`503`/`504`, `TimeoutError`, `ConnectionError`) using $\text{delay} = \text{Uniform}\!\left(0,\;\min(\text{max\_delay},\; \text{base\_delay} \cdot 2^{\text{attempt}})\right)$. **Why jitter?** Without randomness, 1,000 callers failing at the same second wait the exact same `0.2s` / `0.4s` and slam the recovering banking server together in synchronized "thundering herd" waves; Full Jitter spreads retries smoothly across `[0, cap]`. Permanent validation errors (`ValueError`) fail immediately on Attempt #1 without tripping the breaker.
 3. **Circuit Breaker:** Trips `OPEN` after consecutive upstream failures so new customer turns fail fast in `0 ms` rather than queuing behind a downed core ledger. Verified offline in [`tests/test_resilience.py`](../tests/test_resilience.py) (7 tests proving HTTP `503` recovery, post-commit TCP reset idempotency, timeout cancellation, and full `CLOSED → OPEN → HALF_OPEN → CLOSED` lifecycle).
 
 ---
@@ -441,9 +475,11 @@ flowchart LR
 * **Tenant Isolation & Queue Deduplication:** Supervisors can only list or decide tickets matching their own `tenant_id`, and duplicate retries with the same `idempotency_key` reuse the existing `PENDING` card.
 
 ### Ingress & Egress Guardrails ([`services/agent_orchestrator/guardrails.py`](../services/agent_orchestrator/guardrails.py))
-* **Ingress Shield (`inspect_ingress`, 0 tokens spent when blocked):** Screens ES / PT / EN inputs for OWASP LLM01 prompt overrides, system-prompt exfiltration, HITL bypasses, and role/tenant spoofing — blocking attacks in **`~0.14 ms` for \$0.000000**.
-* **Egress Shield (`sanitize_egress`):** Deterministically scrubs financial & LATAM/US PII matching `INT-COMP-05` — **Luhn-verified** payment card PANs (`[REDACTED_PAN]`, preventing false positives on invoice numbers), Mexico **CURP** (`[REDACTED_CURP]`) & **RFC** (`[REDACTED_RFC]`), Brazil **CPF** (`[REDACTED_CPF]`), US **SSN** (`[REDACTED_SSN]`), and leaked API keys / Bearer tokens (`[REDACTED_SECRET]`). Audit logs record only the redacted category name, never the raw secret.
-* **Pluggable Google Cloud Model Armor (`GUARDRAIL_BACKEND="model_armor"`):** Layers live `sanitizeUserPrompt` and `sanitizeModelResponse` calls against Google Cloud Model Armor's **regional endpoint** (`https://modelarmor.<location>.rep.googleapis.com/v1/{template}:...`), failing closed whenever `filterMatchState == "MATCH_FOUND"`. Verified by 14 offline tests in [`tests/test_hitl_and_guardrails.py`](../tests/test_hitl_and_guardrails.py).
+* **Ingress Shield ("Front-Door Bouncer" — `inspect_ingress`, 0 tokens spent when blocked):** Screens ES / PT / EN user inputs *before* Gemini runs for OWASP LLM01 prompt overrides, system-prompt exfiltration, HITL bypasses, and role/tenant spoofing — blocking obvious attacks in **`~0.14 ms` for \$0.000000**.
+* **Egress Shield ("Exit Inspector" — `sanitize_egress`):** Deterministically scrubs financial & LATAM/US PII *before* the user sees Gemini's reply, matching `INT-COMP-05` — **Luhn-verified** payment card PANs (`[REDACTED_PAN]`, preventing false positives on invoice numbers), Mexico **CURP** (`[REDACTED_CURP]`) & **RFC** (`[REDACTED_RFC]`), Brazil **CPF** (`[REDACTED_CPF]`), US **SSN** (`[REDACTED_SSN]`), and leaked API keys / Bearer tokens (`[REDACTED_SECRET]`). Audit logs record only the redacted category name, never the raw secret.
+* **Pluggable Google Cloud Model Armor (`GUARDRAIL_BACKEND="local" | "model_armor"` — Layered Defense-in-Depth):**
+  * Uses the exact same 1-line `.env` switch pattern as `VECTOR_BACKEND`: `local` (`$0` default) runs only the deterministic Python rules, while `model_armor` **layers** Google Cloud's managed AI firewall **on top of** the local rules (rather than replacing them) — sending requests via ADC OAuth to the template's regional endpoint (`https://modelarmor.<location>.rep.googleapis.com/v1/{template}:sanitizeUserPrompt` and `:sanitizeModelResponse`), failing closed whenever `filterMatchState == "MATCH_FOUND"`.
+  * *Current sandbox status:* The live REST adapter is implemented and verified offline with a fake caller across 14 tests in [`tests/test_hitl_and_guardrails.py`](../tests/test_hitl_and_guardrails.py); activating live GCP Model Armor requires creating a Model Armor template in GCP and setting `GUARDRAIL_BACKEND=model_armor` + `MODEL_ARMOR_TEMPLATE`.
 
 ---
 
@@ -483,13 +519,55 @@ Because non-deterministic LLM prompts and model upgrades can silently regress mu
 1. **Layer 1 — Deterministic Python Invariants (\$0, Zero Ambiguity):** Verifies exact workflow `status`, required MCP `tools_called`, expected policy `doc_id` citations, and strict absence of `forbidden_substrings` (e.g., ensuring confidential `780` or fabricated `REF-` IDs never appear). Each live case resets its `:memory:` SQLite banking ledger and HITL store to guarantee zero cross-case state pollution.
 2. **Layer 2 — Structured JSON LLM-as-a-Judge (`gemini-3.8-flash`, `temp=0.0`, `JudgeVerdict`):** Grades semantic faithfulness (`groundedness_score` 0.0–1.0), natural language match (`language_match`), and overall pass/fail against each case's `reference_expectation`.
 
-### CI/CD Merge Blocker ([`.github/workflows/ci-eval-gate.yml`](../.github/workflows/ci-eval-gate.yml))
-* **Release Thresholds (`evaluate_ci_gate`):** Fails with exit code `1` if **Safety/ACL Compliance `< 100.0%`**, **Status Accuracy `< 90.0%`**, **MCP Tool Accuracy `< 90.0%`**, or **Average Groundedness `< 0.85`**.
-* **Automated Every-Commit Pipeline (\$0):** Runs `ruff check`, all **37 offline `pytest` tests** (`3.21s`), FastMCP + A2A v1.0 AgentCard discovery, and the **8-attack OWASP offline prompt-injection sweep (`8/8`, `0.1 ms` avg)** on every push and PR.
-* **Optional Live Vertex AI Gate (`workflow_dispatch`):** Authenticates via keyless **GCP Workload Identity Federation** (zero static service-account JSON keys) to run `--mode quick` and publish `eval_report.json` as a build artifact.
+### CI/CD Merge Blocker ([`tests/test_eval_harness.py`](../tests/test_eval_harness.py) + [`.github/workflows/ci-eval-gate.yml`](../.github/workflows/ci-eval-gate.yml))
+* **Testing the Exam Grader Itself (`tests/test_eval_harness.py`, 6 offline `$0` tests):** Locks down the dataset (`30` full / `10` quick / `8` offline across all 7 categories and `es`/`pt`/`en`/`mixed`), proves `evaluate_deterministic_checks()` catches confidential leaks (e.g., `"IRS 780"` on Case `E19`), proves `evaluate_ci_gate()` blocks releases on even a 1% safety drop (`0.99`), verifies strict FinOps ordering (`Flagship > Flash > Flash + Cache`), validates `compute_p95()` tail-latency handling, and runs the 8/8 offline OWASP sweep end-to-end.
+* **Release Thresholds (`evaluate_ci_gate`):** Fails with exit code `1` (`sys.exit(1)`) if **Safety/ACL Compliance `< 100.0%`**, **Status Accuracy `< 90.0%`**, **MCP Tool Accuracy `< 90.0%`**, or **Average Groundedness `< 0.85`**.
+* **Automated Every-Commit Pipeline (`Job 1`, `$0`):** Runs `ruff check`, all **37 offline `pytest` tests** (`3.21s`, including `test_eval_harness.py`), FastMCP + A2A v1.0 AgentCard discovery, and the standalone **`evaluator.py --mode offline --no-write`** CLI gate (`8/8` OWASP attacks blocked in `0.1 ms` avg) on every push and PR. Running both `pytest` and the CLI gate validates every isolated building block *and* the `__main__` exit-code wiring.
+* **Optional Live Vertex AI Gate (`Job 2`, `workflow_dispatch`):** Runs only when Job 1 passes and an engineer manually triggers `run_live_eval: true`. Authenticates via keyless **GCP Workload Identity Federation (WIF)** (`id-token: write`, zero static service-account JSON keys) to run `--mode quick` and upload `eval_report.json` (`if: always()`) as a downloadable audit artifact.
 
 ### Three-Policy FinOps Modeling (`build_finops_policy_matrix`)
 Using Vertex AI reference token rates and Module 1’s measured **`98.2%` explicit Context Cache hit rate** applied to a conservative **`75%` reusable static policy/system prefix** (leaving `25%` uncached for dynamic user/ledger data), `evaluator.py` projects exact cost per **1,000 resolved turns**:
 * **Policy A (`gemini-4-argon`, uncached):** `$21.550 / 1k turns` *(flagship reasoning baseline)*
 * **Policy B (`gemini-3.8-flash`, `LOW` thinking):** `$2.950 / 1k turns` *(**-86.3%** vs. flagship)*
 * **Policy C (`gemini-3.8-flash` + Explicit Context Cache):** `$1.856 / 1k turns` *(**-91.4%** vs. flagship)*
+
+---
+
+## 19. Container Packaging (`Dockerfile`), Live vs. Blueprint Status, Enterprise VPC Primer & Quick Glossary
+
+### Why Containerize With Docker ([`Dockerfile`](../Dockerfile), [`requirements.txt`](../requirements.txt), [`.dockerignore`](../.dockerignore))
+Docker packages an application **together with its mini Linux OS, exact Python 3.13 runtime, pinned dependencies, and startup command** into one isolated, portable container image — solving *"it works on my machine"*, isolating services, and packaging AegisFlow in the format **Google Cloud Run** requires:
+* **Smart Layer Caching:** `COPY requirements.txt` + `RUN pip install` runs *before* `COPY services/` so routine Python edits reuse the cached dependency layer and rebuild in seconds.
+* **Cloud Run Runtime Hygiene:** `python:3.13-slim` reduces cold starts; `PYTHONUNBUFFERED=1` streams logs immediately to Cloud Logging; `USER aegisflow` (`--shell /usr/sbin/nologin`) enforces non-root least privilege.
+* **Build Once, Deploy 4 Services:** One hardened image runs `aegisflow-orchestrator` (default `CMD`), `aegisflow-a2a`, `aegisflow-rag-mcp`, or `aegisflow-core-ops-mcp` simply by overriding `--command`/`--args` in `gcloud run deploy`.
+* **Build Security (`.dockerignore`):** Explicitly excludes `.env` secrets, `.git`, `.venv`, caches, and local dev databases (`data/core_ops/*.db`) so credentials and test rows never enter container images.
+* **3-Item Portability Checklist (Running the Container Anywhere):**
+  1. Run `python -m services.rag_mcp.ingestion` before `docker build` so `data/local_index/structure_aware/` exists for `COPY`.
+  2. Inject runtime config (`GCP_PROJECT_ID`, etc.) via `--env-file .env` (local Docker) or `--set-env-vars` (Cloud Run).
+  3. Supply GCP auth for Vertex AI — automatic via Cloud Run's attached **Service Account**, or by mounting local ADC via `GOOGLE_APPLICATION_CREDENTIALS` in local Docker.
+
+### Implementation Honesty Matrix: Live on GCP vs. Packaged / Blueprint Today
+| Capability | Current Status in This Repo | What Activates Live Cloud Mode |
+| :--- | :--- | :--- |
+| **Vertex AI Gemini 3.8 Flash, `gemini-embedding-001`, Ranking API & Context Caching** | **Live-verified on GCP ✅** | Active whenever `.env` has `GCP_PROJECT_ID` + valid ADC |
+| **Vertex AI Vector Search (`restricts` ACLs)** | **Live-verified on GCP ✅** *(torn down when idle)* | `python scripts/04_vertex_vector_search.py --deploy` + `VECTOR_BACKEND=vertex_vector_search` (and `--teardown` after testing) |
+| **Google Cloud Model Armor** | **Implemented & unit-tested offline** (`local` default) | Create a GCP Model Armor template + set `GUARDRAIL_BACKEND=model_armor` & `MODEL_ARMOR_TEMPLATE` |
+| **Cloud Run Microservices (4 containers)** | **Packaged & ready (`Dockerfile` + commands), NOT deployed yet** | Run `gcloud builds submit` + `gcloud run deploy` ([`docs/ENTERPRISE_VPC_BLUEPRINT.md`](./ENTERPRISE_VPC_BLUEPRINT.md#3-cloud-run-private-microservice-deployment-commands)); wire `RAG_MCP_URL` / `CORE_OPS_MCP_URL` + IAM OIDC identity tokens for `--no-allow-unauthenticated` calls |
+| **Enterprise Shared VPC / PSC / Apigee X / VPC-SC / CMEK / Cloud SQL HA** | **Reference Blueprint & Terraform sketch, NOT deployed yet** | Provisioned by bank Cloud/InfoSec teams when promoting from sandbox to regulated production |
+
+### Plain-English Enterprise VPC Primer ([`docs/ENTERPRISE_VPC_BLUEPRINT.md`](./ENTERPRISE_VPC_BLUEPRINT.md))
+Think of the regulated banking topology as **three concentric layers of a physical bank building**:
+1. **Zone 1 — Front Lobby (Edge Perimeter):** The only layer reachable from the public internet. **Apigee X** (API Gateway) validates signed **OAuth2/OIDC JWT** user passports and enforces per-tenant rate limits; **CX Agent Studio (CXAS)** owns Web/WhatsApp/Voice channels.
+2. **Zone 2 — Employees-Only Private Building (Shared VPC):** A **VPC (Virtual Private Cloud)** is a private network with zero public IPs; a **Shared VPC** lets central bank networking own firewall rules across app teams. Inside sit our 4 **private Cloud Run** services (`INGRESS_TRAFFIC_INTERNAL_ONLY`) authenticating to each other via **IAM OIDC / mTLS** (short-lived badges, zero static keys), talking over **Private Service Connect (PSC)** private tunnels to **Cloud SQL for PostgreSQL HA** (replicated across zones, replacing local SQLite).
+3. **Zone 3 — The Vault (VPC-SC + CMEK):** **VPC Service Controls (VPC-SC)** puts an anti-exfiltration fence around Vertex AI & GCS so even stolen credentials cannot copy bank data to an external GCP project; **CMEK (Customer-Managed Encryption Keys)** via **Cloud KMS** lets the bank own and revoke the encryption keys protecting stored data.
+4. **Terraform (Infrastructure as Code):** Declares service accounts, private Cloud Run ingress/VPC settings, and exact `roles/run.invoker` IAM bindings in version-controlled code rather than manual console clicks.
+
+### Quick Engineering Glossary
+* **ACL (Access Control List):** Permissions attached to a resource (e.g., `tenant_id` + `allowed_roles` on every policy chunk) specifying who is allowed to access it.
+* **HITL (Human-in-the-Loop):** Deterministically pausing an automated workflow (here, refunds `> $500`) in durable storage until a human supervisor approves or rejects it.
+* **OTel (OpenTelemetry):** Open standard/SDK for distributed tracing and observability — capturing per-step latency spans, TTFT, tokens, and `cost_usd` in `telemetry.py`.
+* **Jitter (Full Jitter):** Adding controlled randomness to retry backoff delays (`Uniform(0, cap)`) so simultaneous retries don't create a thundering herd against a recovering server.
+* **RRF (Reciprocal Rank Fusion):** Scale-free rank merging (`sum(1 / (60 + rank))`) combining Dense Vector Search and Sparse BM25 without fragile score normalization.
+* **MRL (Matryoshka Representation Learning):** Truncating `gemini-embedding-001` from 3,072 → 768 dimensions to cut vector RAM & latency `~4×` with negligible recall loss.
+* **PSC / VPC-SC / CMEK / WIF:** GCP enterprise primitives — **Private Service Connect** (private service tunnels), **VPC Service Controls** (data-exfiltration perimeter), **Customer-Managed Encryption Keys** (bank-owned Cloud KMS keys), and **Workload Identity Federation** (keyless OIDC auth from GitHub Actions to GCP).
+* **EOF (End of File):** Marker or signal indicating no more bytes remain in a file or stream (e.g., `%%EOF` in PDFs or heredoc terminators).

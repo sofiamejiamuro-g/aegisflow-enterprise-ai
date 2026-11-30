@@ -113,7 +113,7 @@ aegisflow-ai-agent/
 ├── .github/workflows/
 │   └── ci-eval-gate.yml               # GitHub Actions CI: ruff, 37 pytest tests, MCP/A2A & OWASP gate
 ├── docs/
-│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (18 core patterns, formulas & scaling)
+│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (19 core patterns, scaling & glossary)
 │   ├── ENTERPRISE_VPC_BLUEPRINT.md    # Regulated bank hardening (Shared VPC, PSC, Apigee X, VPC-SC, CMEK)
 │   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (11 real GCP/ADK/FastMCP playbooks)
 ├── data/
@@ -333,6 +333,6 @@ python scripts/04_vertex_vector_search.py --teardown
 ```
 
 > **Further Documentation:**
-> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 18 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP, Legacy Resilience, Durable HITL, Model Armor, Google ADK, A2A v1.0, OpenTelemetry FinOps, and Automated CI Eval Gates.
+> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 19 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Bi-Encoder vs. Cross-Encoder Reranking, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP vs. REST, Legacy Resilience & Full Jitter, Durable HITL, Layered Model Armor, Google ADK, A2A v1.0, OpenTelemetry FinOps, Automated CI Eval Gates, Docker packaging, Live vs. Blueprint status, Enterprise VPC primer, and a Quick Engineering Glossary.
 > * **Enterprise Production Hardening:** [docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md) — Regulated banking topology (Apigee X, Shared VPC, PSC, Cloud Run internal ingress, VPC-SC, Cloud KMS CMEK, Cloud SQL HA, and Terraform reference).
 > * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 11 field-tested GCP/Cloudtop/ADK/FastMCP playbooks.
