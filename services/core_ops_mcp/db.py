@@ -9,7 +9,7 @@ Provides a zero-cost, deterministic enterprise banking backend with:
 3. Deterministic Policy Enforcement: Enforces `INT-UW-04` (IRS >= 780 manual freeze)
    and HITL thresholds ($500 standard; $1,200 Horizon VIP `B-999`) directly in code.
 4. Optional Fault Injection (OFF by default): Can simulate transient legacy HTTP 429 /
-   503 outages so Step 3B tests prove backoff, jitter, and idempotent retry recovery.
+   503 outages so resilience tests prove backoff, jitter, and idempotent retry recovery.
 """
 
 import sqlite3

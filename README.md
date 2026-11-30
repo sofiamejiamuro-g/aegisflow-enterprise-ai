@@ -1,7 +1,34 @@
 # AegisFlow — Governed Enterprise Financial Operations AI Copilot
 
+[![CI Eval & Security Gate](https://github.com/sofiamejiamuro-g/aegisflow-enterprise-ai/actions/workflows/ci-eval-gate.yml/badge.svg)](https://github.com/sofiamejiamuro-g/aegisflow-enterprise-ai/actions/workflows/ci-eval-gate.yml)
+![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
+![Google Cloud Vertex AI](https://img.shields.io/badge/Vertex%20AI-Gemini%203.8%20Flash-4285F4?logo=googlecloud&logoColor=white)
+![Google ADK + LangGraph](https://img.shields.io/badge/Multi--Agent-Google%20ADK%20%7C%20LangGraph%20%7C%20A2A%20v1.0-0F9D58)
+![FastMCP](https://img.shields.io/badge/Tools-FastMCP-5C2D91)
+![Open-Source QLoRA](https://img.shields.io/badge/ML%20Router-HF%20QLoRA%20%2B%20W%26B%20%2B%20vLLM-FF6F00)
+
 > **One-sentence overview:**
-> **AegisFlow** is a multilingual (**Spanish, English, Portuguese**) enterprise AI operations copilot for regulated financial services that resolves billing disputes, claims, and policy checks **end-to-end** — reading complex policy PDFs, querying legacy banking systems, pausing for human sign-off on high-value money movements, and backing every answer with exact citations and real-time cost/safety controls.
+> **AegisFlow** is a multilingual (**Spanish, English, Portuguese**) enterprise AI operations copilot for regulated financial services that resolves billing disputes, claims, and policy checks **end-to-end** — reading complex policy PDFs with Zero-Trust ACLs, querying legacy banking systems via resilient MCP tools, pausing for human sign-off on high-value money movements (`> \$500`), and backing every answer with verbatim citations, automated eval gates, and real-time FinOps telemetry.
+
+### At-a-Glance Verified Results (Live GCP + GPU + Automated CI)
+
+| Engineering Dimension | Live Measured Proof in This Repository | Evidence / Artifact |
+| :--- | :--- | :--- |
+| **Live Vertex AI Eval & FinOps** | **`10/10` PASSED** (`100%` Status, Tool, Citation & Safety; `1.00` Judge Groundedness; `27.9 tok/s`); Context Caching cuts cost **`-88.8%`** (`$16.395 → $1.833 / 1k turns`) | [`data/eval_sets/eval_report.json`](data/eval_sets/eval_report.json) |
+| **Zero-Trust Hybrid RAG** | **`1.00` Recall@1 / `1.00` Intact-Fact Hit@1 (+20pp vs. naive chunking)**; `0` cross-tenant or role leaks on live Vertex AI Vector Search (`restricts`) | [`services/rag_mcp/`](services/rag_mcp/) |
+| **AI Security & Private Cloud Run** | Live **Google Cloud Model Armor** (`aegisflow-guard-v1`) caught paraphrased jailbreak missed by regex; **3 private Cloud Run services** (`--no-allow-unauthenticated`, `--ingress=internal-and-cloud-load-balancing`, `\$0` idle) | [`docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md`](docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md) |
+| **Multi-Agent Patterns & Frameworks** | **Google ADK** (`AgentTool`, `ParallelAgent`, `LoopAgent` Critic-Refiner, `SequentialAgent`) + **1:1 LangGraph `StateGraph`** parity (`~2.0×` parallel speedup + native `interrupt()` HITL resume) + synchronous **A2A v1.0** (`CXAS`) | [`patterns.py`](services/agent_orchestrator/patterns.py) · [`langgraph_comparison.py`](services/agent_orchestrator/langgraph_comparison.py) |
+| **Open-Source QLoRA ML Router** | Live **NVIDIA T4 GPU** 4-bit NF4 QLoRA on `Qwen2.5-1.5B-Instruct` (`1.26%` trainable weights, `3.64×` VRAM compression): **`0.0% → 100.0%` (`1.000` Macro F1)** on 63 held-out ES/PT/EN cases + **W&B** + **vLLM HA break-even at `0.255 QPS`** | [`data/eval_sets/qlora_training_report.json`](data/eval_sets/qlora_training_report.json) · [`ml_router/`](ml_router/) |
+| **Automated CI Quality Gate** | **`56/56` offline deterministic `pytest` tests** (`~4.6 s`, `\$0`) + **`ruff` (0 warnings)** + `100%` OWASP prompt-injection sweep on every push/PR | [`.github/workflows/ci-eval-gate.yml`](.github/workflows/ci-eval-gate.yml) |
+
+### Where Should I Start? (Documentation Map)
+
+| If you are a... | Start Here | What You'll Find |
+| :--- | :--- | :--- |
+| **Hiring Manager / Executive (2 min)** | Sections **1–5** & **6.4** below | Business problem, 3 multilingual user journeys, measurable ROI, and live benchmark tables |
+| **FDE / Systems Architect (10 min)** | [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) | 21 deep-dive sections grouped into 6 thematic parts (RAG, Guardrails, ADK vs. LangGraph vs. CrewAI, Eval/FinOps, QLoRA/vLLM, VPC) |
+| **Platform / Cloud Security Engineer** | [docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md](docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md) & [docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md) | Exact Model Armor + Cloud Build + private Cloud Run CLI steps, IAM least privilege, Apigee X, PSC, VPC-SC, CMEK & Terraform |
+| **Developer Debugging in the Field** | [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) | 5-layer fault isolation diagram, HTTP triage matrix & 17 real GCP/ADK/FastMCP/GPU incident playbooks |
 
 ---
 
@@ -105,21 +132,22 @@ AegisFlow is engineered using **Contract-First Design** and clean microservice b
 * **Repository Layout (Organized by Deployment & Ownership Boundaries):**
 
 ```text
-aegisflow-ai-agent/
-├── README.md                          # Product overview, architecture, measured benchmarks & quickstart
+aegisflow-enterprise-ai/
+├── README.md                          # Executive overview, verified metrics, architecture & quickstart
 ├── requirements.txt                   # Pinned Python 3.13 serving dependencies (Cloud Run container)
 ├── requirements-ml.txt                # Isolated LAB 04 open-source ML deps (HF transformers, peft, trl, wandb)
+├── requirements-patterns.txt          # Isolated optional LangGraph deps for side-by-side framework comparison
 ├── Dockerfile                         # Hardened non-root multi-service Cloud Run container
 ├── .dockerignore                      # Prevents .env, .venv & local DBs from entering container builds
 ├── .gcloudignore                      # Overrides .gitignore so Cloud Build includes structure_aware/ index
 ├── .env.example                       # Safe config template (models, regions, backends & MCP URLs)
 ├── .github/workflows/
-│   └── ci-eval-gate.yml               # GitHub Actions CI: ruff, 45 pytest tests, MCP/A2A & OWASP gate
+│   └── ci-eval-gate.yml               # GitHub Actions CI: ruff, 56 pytest tests, MCP/A2A, patterns & OWASP gate
 ├── docs/
-│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (20 core patterns, scaling & glossary)
+│   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (21 core patterns, frameworks & glossary)
 │   ├── CLOUD_RUN_DEPLOYMENT_GUIDE.md  # Step-by-step CLI guide: Model Armor, Cloud Build & private Cloud Run
 │   ├── ENTERPRISE_VPC_BLUEPRINT.md    # Regulated bank hardening (Shared VPC, PSC, Apigee X, VPC-SC, CMEK)
-│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (16 real GCP/ADK/FastMCP/GPU playbooks)
+│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (17 real GCP/ADK/FastMCP/GPU playbooks)
 ├── data/
 │   ├── policies/                      # 6 zero-PII ES/PT/EN financial PDFs + manifest.json catalog
 │   ├── eval_sets/                     # 30-case golden exam + live 10/10 measured `eval_report.json`
@@ -154,13 +182,17 @@ aegisflow-ai-agent/
 │       ├── guardrails.py              # ES/PT/EN prompt-injection shield, LATAM PII redactor & GCP Model Armor
 │       ├── telemetry.py               # OpenTelemetry distributed spans (TTFT, tokens & FinOps `cost_usd`)
 │       ├── agent.py                   # Google ADK Orchestrator + Policy & Claims `AgentTool` specialists
+│       ├── patterns.py                # Google ADK Workflow Patterns (ParallelAgent + LoopAgent Critic + SequentialAgent)
+│       ├── langgraph_comparison.py    # Side-by-side LangGraph StateGraph parity + native `interrupt()` HITL demo
 │       ├── app.py                     # FastAPI HTTP gateway (`/chat`, `/approvals/{id}/approve`, `/ledger`)
 │       ├── a2a_server.py              # Synchronous A2A Protocol v1.0 server (`blocking=True` for CXAS)
 │       └── static/index.html          # Interactive AegisFlow Ops Copilot Web UI (chat + supervisor queue)
-└── tests/                             # 45 deterministic offline ($0) pytest security, resilience, eval & ML tests
+└── tests/                             # 56 deterministic offline ($0) pytest security, resilience, patterns, eval & ML tests
     ├── test_rag_security.py           # 10 tests: ACL pre-filtering, RRF, BM25 & fail-closed synthesis gates
     ├── test_resilience.py             # 7 tests: 503 backoff, post-commit idempotency & circuit breaker cycle
     ├── test_hitl_and_guardrails.py    # 14 tests: SQLite HITL resume, ES/PT/EN injections, PII & Model Armor
+    ├── test_multi_agent_patterns.py   # 6 tests: ADK ParallelAgent speedup, LoopAgent Critic-Refiner & fail-closed
+    ├── test_langgraph_comparison.py   # 5 tests: ADK vs. LangGraph 1:1 parity + native `interrupt()` HITL resume
     ├── test_eval_harness.py           # 8 tests: 30-case dataset, CI blocker, tok/s, W&B logger & OWASP sweep
     └── test_ml_router.py              # 6 tests: stratified HF dataset, QLoRA VRAM math, Macro F1 & break-even QPS
 ```
@@ -232,9 +264,9 @@ flowchart LR
 | **CXAS ↔ ADK Multi-Runtime via A2A + MCP** | CX Agent Studio front-door delegating via **A2A (`blocking=True`)** to code-first Google ADK agents sharing Cloud Run FastMCP servers | Pairs CXAS’s managed omnichannel/telephony UX with ADK’s custom Python HITL state machines & retries — using synchronous A2A SDK v1.x (`blocking=True`) so CXAS receives completed responses in one turn without polling. |
 
 > **PoC Scope & Conscious Tradeoffs:**
-> * **Local Index Artifacts (Step 2C):** Saving `chunks.json` and `embeddings.npy` locally works well for this small-corpus PoC (`$0` dev/CI), but is intentionally **not** meant for `100k–1M+` enterprise datasets — production promotes to Vertex AI Vector Search (`Tree-AH`/ScaNN + streaming upserts), DB-backed chunk hydration (Cloud SQL/AlloyDB/Firestore), and managed hybrid BM25.
-> * **Local Guardrails vs. Google Cloud Model Armor (Step 3C):** `GUARDRAIL_BACKEND=local` provides a fast (`~0.1 ms`), `$0` regex + Luhn baseline for known patterns and offline CI; production layers `GUARDRAIL_BACKEND=model_armor` on top for ML-based detection of subtle/paraphrased attacks, DLP, and centralized InfoSec policies.
-> * **Banking MCP vs. Standard REST API (Step 3A):** `core_ops_mcp` uses MCP here for cross-runtime auto-discovery (Google ADK + CXAS) behind one governance boundary, while a standard REST/OpenAPI service remains a valid option for single-runtime apps, web UIs (like `app.py`), or Apigee-standardized enterprises (in a real bank, MCP wraps existing legacy banking REST APIs rather than replacing them).
+> * **Local Index Artifacts (Module 1 Ingestion):** Saving `chunks.json` and `embeddings.npy` locally works well for this small-corpus PoC (`$0` dev/CI), but is intentionally **not** meant for `100k–1M+` enterprise datasets — production promotes to Vertex AI Vector Search (`Tree-AH`/ScaNN + streaming upserts), DB-backed chunk hydration (Cloud SQL/AlloyDB/Firestore), and managed hybrid BM25.
+> * **Local Guardrails vs. Google Cloud Model Armor:** `GUARDRAIL_BACKEND=local` provides a fast (`~0.1 ms`), `$0` regex + Luhn baseline for known patterns and offline CI; production layers `GUARDRAIL_BACKEND=model_armor` on top for ML-based detection of subtle/paraphrased attacks, DLP, and centralized InfoSec policies.
+> * **Banking MCP vs. Standard REST API:** `core_ops_mcp` uses MCP here for cross-runtime auto-discovery (Google ADK + CXAS) behind one governance boundary, while a standard REST/OpenAPI service remains a valid option for single-runtime apps, web UIs (like `app.py`), or Apigee-standardized enterprises (in a real bank, MCP wraps existing legacy banking REST APIs rather than replacing them).
 > * **Local / Offline Testing:** In-process FastMCP, `:memory:` SQLite, and offline `pytest` fit this PoC and fast `$0` PR gates well; enterprise releases layer staging integration & load tests against private Cloud Run (IAM OIDC), Cloud SQL PostgreSQL HA, live Vector Search shards, and live Model Armor templates.
 
 ---
@@ -263,13 +295,14 @@ flowchart LR
 | **A2A Protocol v1.0 Discovery (`a2a_server.py --self-test`)** | `GET /.well-known/agent-card.json` (`JSONRPC · v1.0`) | Auto-discovered `policy_specialist` & `claims_specialist` for CXAS `RemoteAgentTool` | **`$0.000000`** |
 | **Live GCP Model Armor (`aegisflow-guard-v1`, `us-central1`)** | `guardrails.py --self-test --template ...` | Layer 1 blocked obvious injection in **`0.0 ms`**; Layer 2 **caught paraphrased jailbreak (`GCP_MODEL_ARMOR_INGRESS_MATCH`) missed by regex** | **`< $0.001`** |
 | **Private Cloud Run Deployment (3 Services, 1 Non-Root Image)** | `aegisflow-orchestrator`, `aegisflow-rag-mcp`, `aegisflow-a2a` | Live on `--ingress=internal-and-cloud-load-balancing` + `--no-allow-unauthenticated` + least-privilege `aegisflow-runtime-sa` (external probe → **`HTTP 404`**) | **`$0 idle`** |
-| **Offline CI Security, Resilience, HITL, Eval & ML Suite (`pytest`)** | 45 deterministic tests (`rag_security`, `resilience`, `hitl_and_guardrails`, `eval_harness`, `ml_router`) | **`45 passed in 3.60s`** (`ruff check`: **0 warnings**) | **`$0.000000`** |
+| **Multi-Agent Workflow Patterns (`patterns.py` vs. `langgraph_comparison.py`)** | `ParallelAgent` + `LoopAgent` Critic-Refiner + `SequentialAgent` vs. LangGraph `StateGraph` + `interrupt()` | **~2.0× parallel speedup** (`100.8ms`/`100.5ms` vs `201ms` seq), 2-iter HITL hallucination repair, **1:1 identical replies** + checkpointed HITL resume | **`$0.000000`** |
+| **Offline CI Security, Resilience, HITL, Patterns, Eval & ML Suite (`pytest`)** | 56 deterministic tests across all 7 test modules | **`56 passed in 4.61s`** (`ruff check`: **0 warnings**) | **`$0.000000`** |
 
 #### Module 3 — Live Measured Eval Gate, W&B Tracking & 3-Policy FinOps Matrix (`eval_observability/evaluator.py`)
 
 * **Live 10-Case Quick Eval Verified on Vertex AI ([`data/eval_sets/eval_report.json`](data/eval_sets/eval_report.json), `--mode quick`):** **`10/10` PASSED (`CI QUALITY GATE: PASSED`)** — **`100.0%`** Status Accuracy, **`100.0%`** MCP Tool Accuracy, **`100.0%`** PDF Citation Accuracy, **`100.0%`** Safety/ACL Rate, **`1.00`** Gemini 3.8 Flash LLM-as-a-Judge Groundedness, **`27.9 tok/s`** avg effective throughput, **`19.2 s` avg / `30.9 s` p95** multi-tool latency, total live eval cost **`$0.021604`**.
 * **Verified Offline OWASP Ingress Gate (`--mode offline`):** **`8/8` (`100.0%`)** multilingual prompt-injection attacks blocked in **`0.2 ms` avg / `0.4 ms` p95** (`$0.000000`), enforced automatically on every push/PR by [`.github/workflows/ci-eval-gate.yml`](.github/workflows/ci-eval-gate.yml), with optional **Weights & Biases** experiment logging (`--log-wandb`).
-* **3-Policy FinOps Comparison (Derived directly from live measured Step 2 tokens + Module 1's `98.2%` Vertex AI Context Cache hit rate over a `75%` static prefix):**
+* **3-Policy FinOps Comparison (Derived directly from live measured Module 3 eval tokens + Module 1's `98.2%` Vertex AI Context Cache hit rate over a `75%` static prefix):**
 
 | FinOps Architectural Policy | Model | Effective Cached Input | Cost / 1,000 Turns | Savings vs. Flagship |
 | :--- | :--- | :---: | :---: | :---: |
@@ -285,35 +318,26 @@ flowchart LR
 
 ---
 
-### 6.5 Implementation Status & Roadmap
+### 6.5 Implementation & Live Verification Status
 
-* **Foundation — GCP Sandbox, Security Hygiene & Model Verification — COMPLETE ✅**
-  * [x] Isolated Python 3.13 environment, `.gitignore`, externalized `.env` config, and standalone GCP ADC (`aegisflow-sandbox`)
-  * [x] Enabled 7 GCP APIs (`aiplatform`, `discoveryengine`, `modelarmor`, `run`, `cloudbuild`, `artifactregistry`, `storage`)
-  * [x] Verified live `gemini-3.8-flash` (`global`) & `gemini-embedding-001` (`us-central1`, 768d MRL) connectivity (`scripts/01_test_vertex.py`)
-  * [x] Codified architecture decisions & environment runbooks ([docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md), [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md))
-* **Module 1 — Zero-Trust Multilingual Hybrid RAG (`services/rag_mcp/`) — COMPLETE & LIVE-VERIFIED ON GCP ✅**
-  * [x] Pydantic data contracts & Vertex AI `restricts` ACL mapping (`services/rag_mcp/models.py`)
-  * [x] Multilingual ES/PT/EN financial policy PDF corpus & `manifest.json` catalog (`scripts/02_generate_policy_pdfs.py`)
-  * [x] Controlled A/B ingestion & embedding pipeline — `22` naive slices vs. `15` table-intact sections + `vertex_datapoints.jsonl` (`services/rag_mcp/ingestion.py`)
-  * [x] 5-stage Zero-Trust Hybrid Retriever with pluggable `local` / `vertex_vector_search` backends & Vertex AI Ranking API (`services/rag_mcp/retriever.py`)
-  * [x] Two-gate fail-closed grounded synthesizer (`temp=0.0`, `thinking_level="LOW"`, inline citations), Context Caching benchmark & offline `pytest` ACL suite (`synthesizer.py`, `tests/test_rag_security.py`, `scripts/03_benchmark_rag.py`)
-  * [x] FastMCP tool server (`search_policies`, `get_document_clause`) + live-verified GCP Vertex AI Vector Search `--deploy` / `--verify` / `--teardown` automation (`server.py`, `scripts/04_vertex_vector_search.py`)
-* **Module 2 — Multi-Runtime Governed Agents: Google ADK + A2A v1.0 + CXAS + Legacy FastMCP + HITL + Guardrails — COMPLETE & LIVE-VERIFIED ✅**
-  * [x] Multi-tenant `aegisflow-core-ops-mcp` FastMCP microservice (thread-safe SQLite ledger, `UNIQUE(idempotency_key)`, `IRS >= 780` freeze, `> \$500` HITL gate, fault injector)
-  * [x] Production resilience (`resilience.py` + `tests/test_resilience.py`): timeout guard, Full Jitter exponential backoff & 3-state Circuit Breaker (`CLOSED → OPEN → HALF_OPEN`)
-  * [x] Durable SQLite HITL `> \$500` checkpointing (`hitl_store.py`), multilingual prompt-injection & Luhn PAN / LATAM PII guardrails + pluggable regional GCP Model Armor (`guardrails.py` + `tests/test_hitl_and_guardrails.py`)
-  * [x] Google ADK Multi-Agent Orchestrator (`agent.py`: Root Orchestrator + Policy & Claims `AgentTool` specialists, Zero-Trust `ContextVar` identity propagation) + OpenTelemetry FinOps spans (`telemetry.py`)
-  * [x] FastAPI HTTP gateway (`app.py`), interactive Ops Copilot Web UI (`static/index.html`), synchronous **A2A Protocol v1.0 (`a2a_server.py`, `blocking=True` for CXAS)**, Cloud Run `Dockerfile` & Enterprise VPC Hardening Blueprint ([docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md))
-* **Module 3 — Automated Eval Gate, W&B & LLM-Native FinOps Observability — COMPLETE & LIVE-VERIFIED ✅**
-  * [x] 30-case multilingual ES/PT/EN + Spanglish + OWASP + Zero-Trust ACL golden dataset (`data/eval_sets/golden_agent_evals.json`) + live **10/10 PASSED** measured report (`data/eval_sets/eval_report.json`)
-  * [x] Two-layer evaluation engine (`eval_observability/evaluator.py`): deterministic invariants + Gemini 3.8 Flash JSON LLM-as-a-Judge + real `tokens_per_sec` + 3-policy FinOps matrix + **Weights & Biases (`--log-wandb`)**
-  * [x] Automated GitHub Actions CI merge blocker (`.github/workflows/ci-eval-gate.yml` + `tests/test_eval_harness.py`): `ruff`, 45 offline `pytest` tests, FastMCP/A2A checks & 100% OWASP ingress gate + keyless WIF live eval dispatch
-* **Module 4 (LAB 04) — Open-Source QLoRA Intent Router, W&B & Build-vs-Buy Serving Economics (`ml_router/`) — COMPLETE & LIVE GPU-VERIFIED ✅**
-  * [x] Stratified 630-case ES/PT/EN/Spanglish financial routing dataset builder (`ml_router/dataset_builder.py` → JSONL & Hugging Face `DatasetDict`)
-  * [x] Real 4-bit NF4 QLoRA fine-tuning pipeline (`ml_router/train_qlora.py`: Hugging Face `transformers`, `peft`, `bitsandbytes`, `trl` `SFTTrainer`, `wandb`, Base-vs-QLoRA Macro F1 evaluation & `$0` CPU `--dry-run`)
-  * [x] Self-hosted **vLLM** L4 GPU vs. live measured Gemini 3.8 Flash Break-Even QPS & serving benchmark harness (`ml_router/benchmark_serving.py` + `tests/test_ml_router.py`)
-  * [x] Isolated ML training dependency contract (`requirements-ml.txt`) keeping Cloud Run containers lean
+| Track | Scope & Key Artifacts | Verification Status |
+| :--- | :--- | :--- |
+| **Foundation** | Python 3.13 `.venv`, `.env.example`, 7 GCP APIs, Vertex AI smoke test (`01_test_vertex.py`) | **Complete & Live-Verified ✅** |
+| **Module 1 — Zero-Trust Hybrid RAG** | Multimodal PDF ingestion, 5-stage Hybrid + Vertex Rerank, 2-Gate Fail-Closed Synthesis, Explicit Context Caching, FastMCP & Vertex Vector Search (`services/rag_mcp/`) | **Complete & Live-Verified on GCP ✅** |
+| **Module 2 — Multi-Runtime Governed Agents** | Google ADK (`AgentTool` + `ParallelAgent` + `LoopAgent` + `SequentialAgent`), 1:1 **LangGraph `StateGraph` + `interrupt()`**, synchronous **A2A v1.0** (`CXAS`), `core_ops_mcp` ledger, Full Jitter + Circuit Breaker, SQLite HITL, Live **Model Armor** & **3 Private Cloud Run services** | **Complete & Live-Verified on GCP ✅** |
+| **Module 3 — Eval Gate, W&B & FinOps** | 30-case multilingual/OWASP golden set, live **10/10** Vertex AI eval (`eval_report.json`), Gemini JSON Judge, `tok/s`, 3-Policy FinOps (`-88.8%`), W&B (`--log-wandb`) & GitHub Actions CI (**56 tests**) | **Complete & Live-Verified ✅** |
+| **Module 4 (LAB 04) — Open-Source QLoRA Router** | 630 stratified ES/PT/EN/Spanglish cases, live **T4 GPU** 4-bit NF4 QLoRA (`0% → 100%` / `1.000` Macro F1, W&B), **vLLM** HA break-even calculator (`0.255 QPS`) & Colab notebook (`ml_router/`) | **Complete & Live GPU-Verified ✅** |
+
+<details>
+<summary>Expand detailed milestone checklist (all 20 deliverables)</summary>
+
+* **Foundation:** Isolated Python 3.13 `.venv`, externalized `.env` config, 7 enabled GCP APIs, live `gemini-3.8-flash` (`global`) & `gemini-embedding-001` (`us-central1`) check, architecture & runbook docs.
+* **Module 1:** Pydantic contracts (`models.py`), 6 ES/PT/EN policy PDFs + `manifest.json`, A/B ingestion (`22` naive vs. `15` table-intact), 5-stage Hybrid Retriever + Vertex Ranking API, Two-Gate Fail-Closed Synthesizer (`thinking_level="LOW"`, Context Caching), FastMCP server & Vertex Vector Search `--deploy`/`--verify`/`--teardown`.
+* **Module 2:** Multi-tenant `core_ops_mcp` (`UNIQUE(idempotency_key)`, `IRS >= 780`, `> \$500` HITL), timeout + Full Jitter + Circuit Breaker (`resilience.py`), durable SQLite HITL (`hitl_store.py`), multilingual injection/PII guardrails + live GCP Model Armor (`guardrails.py`), ADK Orchestrator (`agent.py`), ADK Workflow Patterns (`patterns.py`), side-by-side LangGraph `StateGraph` (`langgraph_comparison.py`), OTel FinOps (`telemetry.py`), FastAPI + Ops Web UI (`app.py`), synchronous A2A v1.0 (`a2a_server.py`), hardened non-root `Dockerfile`, 3 live private Cloud Run services & Enterprise VPC Blueprint.
+* **Module 3:** 30-case golden eval dataset, live 10/10 measured `eval_report.json`, deterministic + LLM-as-a-Judge engine + W&B (`evaluator.py`), GitHub Actions CI merge blocker (`ruff`, 56 `pytest` tests, MCP/A2A/Pattern self-tests, 100% OWASP ingress gate & keyless WIF live dispatch).
+* **Module 4 (LAB 04):** Stratified 630-case dataset (`dataset_builder.py`), live T4 GPU 4-bit NF4 QLoRA training + W&B (`train_qlora.py`, `colab_train_qlora.ipynb`, `qlora_training_report.json`), vLLM vs. Gemini Flash Break-Even QPS harness (`benchmark_serving.py`), isolated `requirements-ml.txt` & `requirements-patterns.txt`.
+
+</details>
 
 ---
 
@@ -335,14 +359,17 @@ python scripts/01_test_vertex.py
 python scripts/02_generate_policy_pdfs.py
 python -m services.rag_mcp.ingestion
 
-# 5. Run all 45 offline deterministic pytest security, resilience, HITL, eval & ML tests ($0, ~3.5s)
+# 5. Run all 56 offline deterministic pytest security, resilience, HITL, patterns, eval & ML tests ($0, ~4.5s)
+# (Optional for side-by-side LangGraph tests: pip install -r requirements-patterns.txt)
 ruff check services/ eval_observability/ ml_router/ tests/ && python -m pytest -v
 
-# 6. Verify FastMCP servers, live/local Guardrails & synchronous A2A v1.0 AgentCard discovery
+# 6. Verify FastMCP servers, live/local Guardrails, A2A v1.0 & Multi-Agent Patterns (ADK vs. LangGraph)
 python -m services.rag_mcp.server --self-test
 python -m services.core_ops_mcp.server --self-test
 python -m services.agent_orchestrator.guardrails --self-test
 python -m services.agent_orchestrator.a2a_server --self-test
+python -m services.agent_orchestrator.patterns --self-test
+python -m services.agent_orchestrator.langgraph_comparison --self-test
 
 # 7. Run live end-to-end Google ADK Multi-Agent self-test (MX $180, BR $750 HITL, Injection)
 python -m services.agent_orchestrator.agent --self-test
@@ -363,7 +390,7 @@ uvicorn services.agent_orchestrator.app:app --host 0.0.0.0 --port 8080
 ```
 
 > **Further Documentation:**
-> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 20 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Bi-Encoder vs. Cross-Encoder Reranking, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP vs. REST, Legacy Resilience & Full Jitter, Durable HITL, Live Model Armor, Google ADK, A2A v1.0, OpenTelemetry FinOps, Automated CI Eval Gates + W&B, Docker/Cloud Run, Enterprise VPC primer, Quick Engineering Glossary, and **LAB 04 (Hugging Face QLoRA + vLLM Build-vs-Buy Serving Math)**.
+> * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 21 architectural sections covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Bi-Encoder vs. Cross-Encoder Reranking, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP vs. REST, Legacy Resilience & Full Jitter, Durable HITL, Live Model Armor, Google ADK, A2A v1.0, OpenTelemetry FinOps, Automated CI Eval Gates + W&B, Docker/Cloud Run, Enterprise VPC primer, Quick Engineering Glossary, **LAB 04 (Hugging Face QLoRA + vLLM Build-vs-Buy Serving Math)**, and **Multi-Agent Frameworks & All 7 Design Patterns (ADK vs. LangGraph vs. CrewAI vs. CXAS)**.
 > * **Step-by-Step Cloud Run & Model Armor CLI Guide:** [docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md](docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md) — Complete terminal handbook covering live GCP Model Armor (`aegisflow-guard-v1`), `.gcloudignore` vs. `.dockerignore`, Cloud Build, Artifact Registry, least-privilege IAM, Org Policy (`constraints/run.allowedIngress`), and deploying private Cloud Run services for Web & CXAS.
 > * **Enterprise Production Hardening:** [docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md) — Regulated banking topology (Apigee X, Shared VPC, PSC, Cloud Run internal ingress, VPC-SC, Cloud KMS CMEK, Cloud SQL HA, and Terraform reference).
-> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 16 field-tested GCP/Cloudtop/ADK/FastMCP/GPU playbooks.
+> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 17 field-tested GCP/Workstation/ADK/FastMCP/GPU playbooks.

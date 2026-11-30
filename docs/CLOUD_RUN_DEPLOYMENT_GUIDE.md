@@ -1,6 +1,6 @@
 # AegisFlow — Step-by-Step CLI Guide: Model Armor, Docker, Artifact Registry & Private Cloud Run Deployment
 
-> **Purpose:** A complete, self-contained terminal handbook walking through **everything executed in Step 3 & Step 4** — from enabling live Google Cloud Model Armor, fixing `.gcloudignore`, and building our multi-service Docker container via Cloud Build, to deploying private Zero-Trust microservices on **Google Cloud Run** ready for **Web UI** and **CX Agent Studio (CXAS)** integration.
+> **Purpose:** A complete, self-contained terminal handbook walking through **live Google Cloud Model Armor enablement, `.gcloudignore` / Docker packaging via Cloud Build, Artifact Registry, least-privilege IAM, and private Cloud Run deployment** ready for **Web UI** and **CX Agent Studio (CXAS)** integration.
 > Every step explains **what** it does, **why** we do it, **each CLI flag**, and the **exact real-world gotchas** we hit and solved.
 
 ---
@@ -98,7 +98,7 @@ gcloud model-armor templates create aegisflow-guard-v1 \
 .venv/bin/python -m services.agent_orchestrator.guardrails --self-test
 
 # Layer 1 + Layer 2 Live GCP Model Armor (catches Probe #3!)
-# Note: GOOGLE_API_USE_CLIENT_CERTIFICATE=false avoids the Cloudtop apihelper SIGSEGV (-11) bug (Playbook 12).
+# Note: GOOGLE_API_USE_CLIENT_CERTIFICATE=false avoids the corporate workstation mTLS apihelper SIGSEGV (-11) bug (Playbook 12).
 GOOGLE_API_USE_CLIENT_CERTIFICATE=false \
   .venv/bin/python -m services.agent_orchestrator.guardrails \
   --self-test \

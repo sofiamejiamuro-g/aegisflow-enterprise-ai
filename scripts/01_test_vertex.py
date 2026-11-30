@@ -1,4 +1,4 @@
-"""Step 1 Smoke Test: Verify Vertex AI authentication, Gemini generation, and embeddings."""
+"""Vertex AI Smoke Test: Verify authentication, Gemini generation, and embeddings."""
 
 # Standard library module to read environment variables (like GCP_PROJECT_ID) from the OS
 import os

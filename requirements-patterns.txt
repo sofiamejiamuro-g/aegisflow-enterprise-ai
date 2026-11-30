@@ -1,0 +1,13 @@
+# AegisFlow — Optional Multi-Agent Framework Comparison Dependencies
+#
+# Architectural Separation (Production Serving vs. Framework Comparison):
+#   - `requirements.txt` stays strictly scoped to AegisFlow's production Google ADK + FastMCP +
+#     A2A Cloud Run container image (`Dockerfile`) so builds stay fast and attack surface stays minimal.
+#   - `requirements-patterns.txt` adds real `langgraph` for side-by-side comparison of the EXACT
+#     same AegisFlow Dispute Workflow (`Parallel Fan-Out -> Governed Decision -> Bounded Self-Reflection
+#     Loop -> Fail-Closed Gate + Checkpointed HITL`) across Google ADK and LangGraph `StateGraph`.
+#
+# Install locally or in CI:
+#   pip install -r requirements-patterns.txt
+
+langgraph>=0.3.0

@@ -1,4 +1,4 @@
-"""Step 2C: Dual PDF Ingestion & Embedding Pipeline (Baseline vs. Structure-Aware Multimodal).
+"""Dual PDF Ingestion & Embedding Pipeline (Baseline vs. Structure-Aware Multimodal).
 
 This module is the production ingestion engine for Module 1 (Zero-Trust Hybrid RAG).
 It reads `data/policies/manifest.json` + PDFs and builds TWO indexes side-by-side so we can
@@ -9,7 +9,7 @@ scientifically benchmark Naive RAG vs. Structure-Aware Hybrid RAG:
                         strict Pydantic LLM Contract!) + `gemini-embedding-001` (768d MRL).
 
 It also writes `vertex_datapoints.jsonl` with Zero-Trust `restricts` ACL namespaces ready
-for upload to Google Cloud Storage & Vertex AI Vector Search in Step 2F.
+for upload to Google Cloud Storage & Vertex AI Vector Search (`scripts/04_vertex_vector_search.py`).
 """
 
 # Built-in `json` module converts between Python dicts/lists and JSON text strings.
@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 # `PdfReader` from `pypdf` extracts plain flat text from PDFs (used ONLY for our naive baseline).
 from pypdf import PdfReader
 
-# Import our Step 2A Data Contracts — guarantees every ingested chunk obeys the exact same schema.
+# Import our Module 1 Data Contracts — guarantees every ingested chunk obeys the exact same schema.
 from services.rag_mcp.models import DocumentChunk, DocumentMetadata
 
 # Module-level constants for default local folders (`data/local_index` is ignored in `.gitignore`).
@@ -325,7 +325,7 @@ def save_index_artifacts(
 
     # 3. Export Vertex AI Vector Search JSONL format (1 complete JSON object per line):
     #    Each line pairs `id`, `embedding`, and `restricts` (Zero-Trust ACL namespaces!)
-    #    ready to upload straight to a GCS bucket in Step 2F.
+    #    ready to upload straight to a GCS bucket via `scripts/04_vertex_vector_search.py`.
     jsonl_path = strategy_dir / "vertex_datapoints.jsonl"
     lines = []
     # `zip(..., strict=True)` walks chunks and vectors together, crashing loudly if counts ever mismatch!
@@ -357,7 +357,7 @@ def run_ingestion() -> None:
     flash_model = os.environ.get("GEMINI_FLASH_MODEL", "gemini-3.8-flash")
     embedding_model = os.environ.get("EMBEDDING_MODEL", "gemini-embedding-001")
 
-    # Explicit dual clients (verified in Step 1): `global` for Gemini 3.8 Flash, `us-central1` for embeddings.
+    # Explicit dual clients: `global` for Gemini 3.8 Flash, `us-central1` for embeddings.
     llm_client = genai.Client(vertexai=True, project=project_id, location=llm_location)
     embed_client = genai.Client(vertexai=True, project=project_id, location=regional_location)
 

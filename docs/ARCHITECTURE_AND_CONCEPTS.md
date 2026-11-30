@@ -4,7 +4,9 @@
 
 ---
 
-## Table of Contents
+## Table of Contents (Grouped by Architectural Theme)
+
+### Part I — Foundations & Zero-Trust Multilingual Hybrid RAG
 1. [Contract-First Design (3 Contract Layers)](#1-contract-first-design-3-contract-layers)
 2. [Service-Oriented Scaffolding & Customer Data Decoupling](#2-service-oriented-scaffolding--customer-data-decoupling)
 3. [Zero-Trust Security & Index-Level ACL Pre-Filtering](#3-zero-trust-security--index-level-acl-pre-filtering)
@@ -16,15 +18,26 @@
 9. [Two-Gate Fail-Closed Grounded Synthesis & Existence-Leak Prevention](#9-two-gate-fail-closed-grounded-synthesis--existence-leak-prevention)
 10. [Thinking-Model Latency & Cost Optimization (`thinking_level`)](#10-thinking-model-latency--cost-optimization-thinking_level)
 11. [Vertex AI Explicit Context Caching & Regional Affinity](#11-vertex-ai-explicit-context-caching--regional-affinity)
+
+### Part II — Decoupled Tooling, Resilience, Durable HITL & AI Guardrails
 12. [Decoupled Tooling via FastMCP & Deterministic Offline CI](#12-decoupled-tooling-via-fastmcp--deterministic-offline-ci)
-13. [Multi-Runtime Enterprise Pattern: CX Agent Studio (CXAS) ↔ Google ADK via A2A & Shared FastMCP](#13-multi-runtime-enterprise-pattern-cx-agent-studio-cxas--google-adk-via-a2a--shared-fastmcp)
 14. [Legacy Banking FastMCP & Production Resilience (Idempotency, Full Jitter Backoff & Circuit Breaker)](#14-legacy-banking-fastmcp--production-resilience-idempotency-full-jitter-backoff--circuit-breaker)
 15. [Durable HITL (> \$500) Checkpointing & Defense-in-Depth Guardrails (Model Armor + LATAM PII)](#15-durable-hitl--500-checkpointing--defense-in-depth-guardrails-model-armor--latam-pii)
+
+### Part III — Multi-Agent Orchestration, Frameworks & Design Patterns
+13. [Multi-Runtime Enterprise Pattern: CX Agent Studio (CXAS) ↔ Google ADK via A2A & Shared FastMCP](#13-multi-runtime-enterprise-pattern-cx-agent-studio-cxas--google-adk-via-a2a--shared-fastmcp)
 16. [Google ADK Multi-Agent Orchestration, Zero-Trust `ContextVar` Identity & Synchronous A2A v1.0](#16-google-adk-multi-agent-orchestration-zero-trust-contextvar-identity--synchronous-a2a-v10)
+21. [Multi-Agent Frameworks & Design Patterns (ADK vs. LangGraph vs. CrewAI + All 7 Patterns)](#21-multi-agent-frameworks--design-patterns-adk-vs-langgraph-vs-crewai--all-7-patterns)
+
+### Part IV — Distributed Observability, Automated Eval Gates & FinOps
 17. [OpenTelemetry Distributed Tracing, FinOps Cost Accounting & Browser Ops Console](#17-opentelemetry-distributed-tracing-finops-cost-accounting--browser-ops-console)
 18. [Automated Evaluation Gate, Structured LLM-as-a-Judge & 3-Policy FinOps Matrix](#18-automated-evaluation-gate-structured-llm-as-a-judge--3-policy-finops-matrix)
-19. [Container Packaging (Dockerfile), Live vs. Blueprint Status, Enterprise VPC Primer & Quick Glossary](#19-container-packaging-dockerfile-live-vs-blueprint-status-enterprise-vpc-primer--quick-glossary)
+
+### Part V — Open-Source ML Routing & Build-vs-Buy Serving Economics
 20. [Open-Source ML Routing (LAB 04: Hugging Face QLoRA + Weights & Biases + vLLM Serving Math)](#20-open-source-ml-routing-lab-04-hugging-face-qlora--weights--biases--vllm-serving-math)
+
+### Part VI — Container Packaging, Enterprise VPC Hardening & Engineering Glossary
+19. [Container Packaging (Dockerfile), Live vs. Blueprint Status, Enterprise VPC Primer & Quick Glossary](#19-container-packaging-dockerfile-live-vs-blueprint-status-enterprise-vpc-primer--quick-glossary)
 
 ---
 
@@ -189,7 +202,7 @@ Chunks ranked highly by **both** semantic meaning and exact keyword match automa
 
 ## 7. Pluggable Vector Backends, Scaling Reality Check & Cloud FinOps Hygiene
 
-> **PoC Scope & Scalability Disclaimer (Step 2C Local Storage):** Writing `chunks.json` and `embeddings.npy` to `data/local_index/` is a **deliberate PoC tradeoff** sized for this small policy corpus and `$0` offline iteration/CI. Local file storage is **not** intended for large enterprise datasets (`100k–1M+` chunks); the exact scalability implications and production upgrades (managed Vector Search + DB hydration + managed hybrid BM25) are documented below.
+> **PoC Scope & Scalability Disclaimer (Local Index Storage):** Writing `chunks.json` and `embeddings.npy` to `data/local_index/` is a **deliberate PoC tradeoff** sized for this small policy corpus and `$0` offline iteration/CI. Local file storage is **not** intended for large enterprise datasets (`100k–1M+` chunks); the exact scalability implications and production upgrades (managed Vector Search + DB hydration + managed hybrid BM25) are documented below.
 
 ### Two-Storage Architecture: Deploy Time vs. Query Time
 Running [`services/rag_mcp/ingestion.py`](../services/rag_mcp/ingestion.py) writes **all three artifacts locally first** (`data/local_index/<strategy>/`: `chunks.json`, `embeddings.npy`, and `vertex_datapoints.jsonl`) — nothing is uploaded to GCP during ingestion. Cloud storage only happens when running [`scripts/04_vertex_vector_search.py --deploy`](../scripts/04_vertex_vector_search.py):
@@ -637,11 +650,77 @@ Heavyweight ML training and tracking packages (`wandb`, Hugging Face `datasets`,
     * **Zero-Shot Base (`Qwen/Qwen2.5-1.5B-Instruct`):** `100.0%` JSON parse rate, **`0.0%` exact enum accuracy / `0.000` Macro F1** (under the compact 2-line prompt, the base model invented generic route labels instead of AegisFlow's 7 internal enums).
     * **4-bit NF4 QLoRA Fine-Tuned Router:** `100.0%` JSON parse rate, **`100.0%` accuracy (`63/63`) / `1.000` Macro F1** across all 7 classes.
     * *ML Rigor Note:* Achieving `1.000` on this zero-overlap split demonstrates fast taxonomy baking on structured synthetic templates; before real bank production rollout, teams always add a **human-labeled out-of-distribution (OOD) ticket benchmark** to measure generalization on noisy customer phrasing.
-* **Build-vs-Buy Break-Even Math ([`ml_router/benchmark_serving.py`](../ml_router/benchmark_serving.py)):** Anchored to our live Step 2 Vertex AI eval (`Gemini 3.8 Flash`: `$2.400/1k`; `Flash + Context Cache`: `$1.833/1k`) vs. **2× NVIDIA L4 Multi-Zone HA (`$0.84/hr` each = `$1,226.40/mo`)**:
+* **Build-vs-Buy Break-Even Math ([`ml_router/benchmark_serving.py`](../ml_router/benchmark_serving.py)):** Anchored to our live Module 3 Vertex AI eval (`Gemini 3.8 Flash`: `$2.400/1k`; `Flash + Context Cache`: `$1.833/1k`) vs. **2× NVIDIA L4 Multi-Zone HA (`$0.84/hr` each = `$1,226.40/mo`)**:
   * **Full-turn offload break-even:** **`0.255 QPS` (`~669k turns/month`)** — below this, serverless Gemini Flash + Context Cache wins cleanly (`$241/mo` at `0.05 QPS` vs. `$1,226/mo` fixed GPU); at `5.0 QPS` (`13.1M turns/mo`), HA vLLM drops unit cost to **`$0.0933 / 1k turns`** vs. `$24,086/mo` unoptimized full-turn API calls. *(For a short 200-token router-only Gemini Flash call at `~$0.10/1k`, break-even shifts up to `~4.6 QPS` / `~12M calls/month`.)*
-* **Weights & Biases Integration (`evaluator.py --log-wandb` + `train_qlora.py`):** Logs scalar accuracy/groundedness/p95/`tok/s`/FinOps charts plus interactive `wandb.Table` ledgers, verified offline at `$0` in [`tests/test_eval_harness.py`](../tests/test_eval_harness.py) and [`tests/test_ml_router.py`](../tests/test_ml_router.py) (**45 total offline pytest tests**).
+* **Weights & Biases Integration (`evaluator.py --log-wandb` + `train_qlora.py`):** Logs scalar accuracy/groundedness/p95/`tok/s`/FinOps charts plus interactive `wandb.Table` ledgers, verified offline at `$0` in [`tests/test_eval_harness.py`](../tests/test_eval_harness.py) and [`tests/test_ml_router.py`](../tests/test_ml_router.py) (**56 total offline pytest tests** across the full suite).
 
 ### Real-World Enterprise Use Cases Using This Exact 4-Tool Stack
 1. **Airlines & Contact Centers (High-Volume Omnichannel Triage):** Fine-tune a 1.5B–4B router with HF + QLoRA on 5,000 ES/PT/EN support transcripts, track per-intent F1 in W&B, and serve on vLLM (`< 50 ms`) to triage 90% of routine tickets before escalating complex disputes to Gemini.
 2. **Retail & E-Commerce (Catalog Normalization & Search Rewriting):** Train a tiny QLoRA specialist on proprietary multi-thousand-node product taxonomies, audit exact-match JSON accuracy in W&B, and serve at 500+ QPS on vLLM GPUs far above the break-even threshold.
 3. **Healthcare & Insurance (Private-VPC Clinical Coding):** Fine-tune on de-identified discharge notes to map ICD-10 medical billing codes, audit specialty slices in W&B, and host privately on vLLM inside a locked-down VPC.
+
+---
+
+## 21. Multi-Agent Frameworks & Design Patterns (ADK vs. LangGraph vs. CrewAI + All 7 Patterns)
+
+### Choosing the Right Multi-Agent Framework (Enterprise FDE Decision Matrix)
+No single agent framework wins every workload; enterprise architects choose along the **control-vs-autonomy** and **ecosystem-affinity** axes:
+
+| Framework | Core Mental Model | Primary Superpower | Main Watch-Out | When to Recommend It |
+| :--- | :--- | :--- | :--- | :--- |
+| **Google ADK** *(AegisFlow Production)* | `LlmAgent` + deterministic Workflow Agents (`SequentialAgent`, `ParallelAgent`, `LoopAgent`, plus ADK 2.x graph `Workflow`) + `AgentTool` | Native Vertex AI / Gemini tuning (`thinking_level`, Context Caching), first-class **MCP** & **A2A v1.0**, seamless Cloud Run / Vertex AI Agent Engine deploy | Newer ecosystem than LangChain; team adopts ADK session/event state model | Regulated GCP enterprise co-builds requiring strict tool isolation, A2A federation, and Vertex AI governance |
+| **LangGraph** *(Side-by-Side Reference)* | Explicit cyclic **State Machine (`StateGraph`)** with typed `TypedDict` state, declarative reducers (`Annotated[..., operator.add]`), and conditional edges | Full deterministic control over **cycles, fan-out/fan-in supersteps, and branches**; built-in durable **`Checkpointer` + `interrupt()` / `Command(resume=...)`** for HITL; **model-agnostic** | Higher explicit graph wiring boilerplate | Complex cyclic state machines, multi-cloud / LLM-portable customers, or teams standardized on LangChain/LangSmith |
+| **CrewAI** | **Role-Based Collaborative Crews**: Agents defined by `role`, `goal`, `backstory` executing `Tasks` (`sequential` or `hierarchical`) | Fastest declarative prototyping for multi-persona research, analysis, and content pipelines | Prompt-heavy and less deterministic for strict financial ledger invariants (idempotency, fail-closed gates) | Rapid business PoCs, internal research/briefing crews where collaborative synthesis outweighs strict state-machine determinism |
+| **CX Agent Studio (CXAS) + A2A** | **Managed Omnichannel Front-Door** (Voice/Telephony, WhatsApp, Web, Contact-Center Escalation) calling backend engines via A2A `RemoteAgentTool` | Turnkey omnichannel contact-center UX, voice streaming, and Conversational Insights | Not designed for bespoke heavy Python backend logic | Front-door customer engagement delegating deep back-office workflows to **Google ADK** or **LangGraph** over **A2A** |
+
+### Side-by-Side Code Parity: Google ADK ([`patterns.py`](../services/agent_orchestrator/patterns.py)) vs. LangGraph ([`langgraph_comparison.py`](../services/agent_orchestrator/langgraph_comparison.py))
+Both modules run the **exact same AegisFlow Dispute Workflow** (reusing shared `compute_governed_decision` and `audit_compliance_draft` domain logic) while keeping `langgraph` isolated in [`requirements-patterns.txt`](../requirements-patterns.txt) so the production Cloud Run [`Dockerfile`](../Dockerfile) stays lean:
+
+```mermaid
+flowchart LR
+    IN["DisputeInput (ES · PT · EN)"] --> FAN["1. Parallel Fan-Out / Gather<br/>ADK: ParallelAgent | LG: Dual START edges"]
+    subgraph PAR["Concurrent Read-Only Branches (~2x Faster)"]
+        P["PolicyLookup (RAG ACL)"]
+        A["AccountLookup (Core Ops SQL)"]
+    end
+    FAN --> P
+    FAN --> A
+    P --> GATE["2. Deterministic Decision Gate<br/>(IRS >= 780 Freeze | > $500 HITL | <= $500 Auto)"]
+    A --> GATE
+    GATE -.->|"Optional LangGraph Checkpointer"| INT["interrupt() -> Supervisor Command(resume=...)"]
+    INT -.-> LOOP
+    GATE --> LOOP
+
+    subgraph REFLECT["3. Bounded Self-Reflection Loop (max_iterations=3)"]
+        LOOP["DraftOrRefine (Generator / Refiner)"] --> CRIT["ComplianceCritic ($0 Deterministic Audit:<br/>Citations · Truthfulness · Language · Zero-PII)"]
+        CRIT -->|"FAIL & iter < max (critic_feedback)"| LOOP
+    end
+
+    CRIT -->|"PASS (ADK escalate=True | LG edge 'pass')"| OK["Emit Verified Multilingual Response"]
+    CRIT -->|"Exhausted max_iterations"| FC["4. FailClosedGate -> FAIL_CLOSED_MESSAGE"]
+```
+
+| Architectural Primitive | Google ADK ([`patterns.py`](../services/agent_orchestrator/patterns.py)) | LangGraph ([`langgraph_comparison.py`](../services/agent_orchestrator/langgraph_comparison.py)) |
+| :--- | :--- | :--- |
+| **Shared State** | `ctx.session.state` updated via `EventActions(state_delta={...})` | Typed `DisputeGraphState(TypedDict)` + automatic `operator.add` reducer on `audit_history` |
+| **Parallel Fan-Out / Gather** | `ParallelAgent(sub_agents=[PolicyLookup, AccountLookup])` writing to disjoint state keys | Dual edges `START -> policy_lookup` and `START -> account_lookup` joining at `governed_decision` |
+| **Bounded Self-Reflection** | `LoopAgent(max_iterations=3)` exiting early via `EventActions(escalate=True)` | Explicit cycle via `add_conditional_edges("compliance_critic", route_after_critic, {"pass", "retry", "fail_closed"})` |
+| **Durable HITL (> \$500)** | Explicit SQLite/Cloud SQL [`HitlApprovalStore`](../services/agent_orchestrator/hitl_store.py) (`APR-...`) | Built-in `interrupt(ticket)` + `MemorySaver` / `PostgresSaver` + `Command(resume=...)` (resumes mid-graph without recomputing parallel triage!) |
+| **ADK 2.x Graph Evolution** | `google-adk 2.15+` also introduces graph-based `google.adk.workflow.Workflow` (`Edge`, `JoinNode`, `START`, `max_concurrency`), while classic `ParallelAgent`/`LoopAgent`/`SequentialAgent` remain required when nesting workflows inside an `LlmAgent` | Native graph API from day one (`StateGraph` Pregel supersteps) |
+
+### Complete Catalog of the 7 Multi-Agent Patterns in AegisFlow
+
+| # | Pattern | Core Purpose | Where Implemented in AegisFlow | Production Failure Mode & Mitigation |
+| :--- | :--- | :--- | :--- | :--- |
+| **1** | **ReAct (Reason + Act)** | Specialist LLM interleaves reasoning with iterative MCP tool calls until evidence is gathered | `policy_specialist` & `claims_specialist` in [`agent.py`](../services/agent_orchestrator/agent.py) | Unbounded tool loops → constrain tool sets per specialist + `temperature=0.0` + `thinking_level="LOW"` |
+| **2** | **Router / Fast Triage** | Low-latency classifier directs requests to the optimal path *before* waking heavy orchestrators | LAB 04 7-class QLoRA router ([`ml_router/`](../ml_router/)) | Misrouting security attacks → deterministic Model Armor / regex ingress shield runs first (`0.14 ms`, `\$0`) |
+| **3** | **Hierarchical Delegation (`AgentTool`) vs. Swarm Handoff (`sub_agents`)** | **Hierarchical:** Root supervisor invokes specialists like functions and always retains control. **Swarm/Handoff:** Specialists transfer sessions directly to peers | Root `aegisflow_orchestrator` using `AgentTool` in [`agent.py`](../services/agent_orchestrator/agent.py) | Decentralized swarm handoffs risk ping-pong transfer loops → regulated banking uses `AgentTool` supervision |
+| **4** | **Parallel Fan-Out / Gather** | Execute independent read-only I/O branches concurrently to cut wall-clock latency ~2× | `ParallelAgent` in [`patterns.py`](../services/agent_orchestrator/patterns.py) & dual `START` edges in [`langgraph_comparison.py`](../services/agent_orchestrator/langgraph_comparison.py) | Shared-state race conditions → every parallel branch writes strictly to disjoint keys (`policy_evidence` vs. `account_evidence`) |
+| **5** | **Sequential Deterministic Pipeline** | Run fixed regulatory stages in guaranteed order with zero LLM orchestration overhead | `SequentialAgent` in [`patterns.py`](../services/agent_orchestrator/patterns.py) & linear edges in [`langgraph_comparison.py`](../services/agent_orchestrator/langgraph_comparison.py) | Over-using an `LlmAgent` for fixed steps wastes tokens and doubles latency |
+| **6** | **Bounded Self-Reflection (Critic-Refiner)** | Audit draft answers for citations, status truthfulness, language & PII, repairing defects before falling back to fail-closed | `LoopAgent` + `ComplianceCriticAgent` (`audit_compliance_draft`) in [`patterns.py`](../services/agent_orchestrator/patterns.py) & cyclic edge in [`langgraph_comparison.py`](../services/agent_orchestrator/langgraph_comparison.py) | Infinite reflection loops or hallucinating LLM critics → use a **\$0 deterministic critic** + hard `max_iterations` + `FailClosedGate` |
+| **7** | **Durable HITL + Multi-Runtime Federation (A2A)** | Freeze high-stakes writes (`> \$500`) across stateless restarts and federate omnichannel front-doors over A2A | [`hitl_store.py`](../services/agent_orchestrator/hitl_store.py), [`a2a_server.py`](../services/agent_orchestrator/a2a_server.py), and LangGraph `interrupt()` in [`langgraph_comparison.py`](../services/agent_orchestrator/langgraph_comparison.py) | In-memory HITL lost on Cloud Run scale-to-zero → persist checkpoints to SQLite/Cloud SQL or LangGraph `PostgresSaver` |
+
+### Measured Offline Verification (`patterns.py` & `langgraph_comparison.py`)
+* **1:1 Cross-Framework Parity (`tests/test_langgraph_comparison.py`):** On the exact same Brazil `\$750` HITL dispute with 100 ms per read branch + a defective Iteration-1 draft (`MISSING_CITATION`, `MISSING_APPROVAL_ID`, `FALSE_EXECUTION_CLAIM`), **Google ADK** (`100.8 ms` parallel vs. `201.1 ms` sequential sum) and **LangGraph** (`100.5 ms` parallel vs. `200.8 ms` sequential sum) both delivered **~2.0× parallel speedup**, repaired all 3 defects in **2 iterations**, exited early without wasting iteration 3, and emitted **byte-for-byte identical Portuguese responses**.
+* **Native LangGraph `interrupt()` Checkpointing:** Verified pause on `APR-...` (`\$750`) → `Command(resume={"approved": True})` → `EXECUTED` (`REF-HITL-...`) with call-counter proof (`policy=1, account=1`) that parallel triage was **never recomputed** on resume, plus supervisor rejection moving `\$0`.
+* **CI Coverage:** Expanded from 45 → **56 offline deterministic `pytest` tests** (`tests/test_multi_agent_patterns.py` + `tests/test_langgraph_comparison.py`), passing in `~4.6 s` with `0` `ruff` warnings.

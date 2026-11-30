@@ -780,4 +780,4 @@ if __name__ == "__main__":
     if args.self_test:
         asyncio.run(_run_self_test())
     else:
-        print("Use `--self-test` to verify live ADK orchestration, or run via FastAPI/A2A in Step 3E.")
+        print("Use `--self-test` to verify live ADK orchestration, or run via FastAPI (`app.py`) / A2A (`a2a_server.py`).")

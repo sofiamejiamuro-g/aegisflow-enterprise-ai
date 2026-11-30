@@ -1,4 +1,4 @@
-"""Deterministic offline ($0) unit tests for Module 2 Step 3A & 3B:
+"""Deterministic offline ($0) unit tests for Module 2 Banking Ledger & Resilience:
 - Legacy Banking Ledger (`CoreOpsDatabase`) idempotency, HITL > $500, IRS >= 780, Tenant ACLs
 - Production Resilience (`call_with_resilience`, Full Jitter backoff, Timeouts, CircuitBreaker)
 """

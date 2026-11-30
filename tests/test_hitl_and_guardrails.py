@@ -1,4 +1,4 @@
-"""Deterministic offline ($0) unit tests for Module 2 Step 3C:
+"""Deterministic offline ($0) unit tests for Module 2 HITL & Guardrails:
 - Durable SQLite HITL > $500 Checkpointing (`HitlApprovalStore`)
 - Ingress Prompt-Injection Blocking & Egress Financial/LATAM PII Redaction (`AegisGuardrails`)
 - Pluggable Google Cloud Model Armor (`MATCH_FOUND`) fail-closed integration

@@ -19,7 +19,7 @@ Live vLLM Benchmarking:
   OpenAI-compatible vLLM server and measure real p50/p95 latency, `tokens/sec`, and QPS!
 
 Usage:
-  # Print the CFO Build-vs-Buy Break-Even Matrix anchored to live Step 2 Gemini numbers ($0):
+  # Print the CFO Build-vs-Buy Break-Even Matrix anchored to live measured Gemini numbers ($0):
   python -m ml_router.benchmark_serving
 
   # Benchmark a live vLLM endpoint (optional, when GPU server is running):
@@ -45,7 +45,7 @@ SECONDS_PER_MONTH = HOURS_PER_MONTH * 3600.0  # 2,628,000 seconds/month
 class ServingCostProfile(BaseModel):
     """Cost & throughput assumptions for Build (vLLM GPU) vs. Buy (Gemini Flash API)."""
 
-    # Anchored to our LIVE measured Step 2 `eval_report.json` FinOps Matrix!
+    # Anchored to our LIVE measured `data/eval_sets/eval_report.json` FinOps Matrix!
     gemini_flash_uncached_per_1k_usd: float = Field(default=2.400, gt=0.0)
     gemini_flash_cached_per_1k_usd: float = Field(default=1.833, gt=0.0)
 

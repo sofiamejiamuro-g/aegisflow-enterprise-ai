@@ -1,4 +1,4 @@
-"""Step 2A: Pydantic data contracts for Module 1 (Zero-Trust Multilingual Hybrid RAG).
+"""Pydantic data contracts for Module 1 (Zero-Trust Multilingual Hybrid RAG).
 
 Think of this file as the "official forms" every piece of data must fill out before
 moving between our ingestion pipeline, search index, LLM synthesizer, and MCP server.

@@ -1,4 +1,4 @@
-"""Step 2D: Zero-Trust Multilingual Hybrid Search Engine (`HybridRetriever`).
+"""Zero-Trust Multilingual Hybrid Search Engine (`HybridRetriever`).
 
 This module implements our 5-stage Enterprise Retrieval Pipeline (FR-1.2 & FR-1.3):
   1. Zero-Trust Pre-Filter  -> Restrict candidates by `tenant_id` AND `role` BEFORE scoring.
@@ -33,16 +33,16 @@ from google.genai import types
 # Classic lexical/keyword search engine (Sparse Search half of Hybrid RAG)
 from rank_bm25 import BM25Okapi
 
-# Import our Step 2A Data Contracts (Contract-First Design!)
+# Import our Module 1 Data Contracts (Contract-First Design!)
 from services.rag_mcp.models import CallerClaims, DocumentChunk, RetrievedChunk
 
-# Valid retrieval modes so Step 2E can cleanly benchmark Naive Dense vs. Hybrid vs. Hybrid+Rerank
+# Valid retrieval modes for controlled ablation benchmarks (Naive Dense vs. Hybrid vs. Hybrid+Rerank)
 RetrievalMode = Literal["dense_only", "hybrid", "hybrid_rerank"]
 
 # Pluggable vector store backend: instant $0 local NumPy vs. deployed GCP Vertex AI Vector Search
 VectorBackend = Literal["local", "vertex_vector_search"]
 
-# Default folder holding our Step 2C generated indexes
+# Default folder holding our generated local index artifacts (`ingestion.py`)
 LOCAL_INDEX_DIR = Path("data/local_index")
 
 
@@ -125,11 +125,11 @@ class HybridRetriever:
         self.regional_location = os.environ.get("GCP_LOCATION", "us-central1")
         self.embedding_model = os.environ.get("EMBEDDING_MODEL", "gemini-embedding-001")
 
-        # Optional GCP Vector Search settings (used only when backend="vertex_vector_search" in Step 2F)
+        # Optional GCP Vector Search settings (used only when backend="vertex_vector_search")
         self.vs_endpoint_name = os.environ.get("VERTEX_VECTOR_SEARCH_ENDPOINT", "")
         self.vs_deployed_index_id = os.environ.get("VERTEX_VECTOR_SEARCH_DEPLOYED_INDEX_ID", "")
 
-        # 1. Load validated `DocumentChunk` records from Step 2C's `chunks.json`
+        # 1. Load validated `DocumentChunk` records from `ingestion.py`'s `chunks.json`
         strategy_dir = index_root / strategy
         raw_chunks = json.loads((strategy_dir / "chunks.json").read_text(encoding="utf-8"))
         self.chunks: list[DocumentChunk] = [DocumentChunk.model_validate(c) for c in raw_chunks]
@@ -166,7 +166,7 @@ class HybridRetriever:
             model=self.embedding_model,
             contents=query,
             config=types.EmbedContentConfig(
-                # Asymmetric task_type: pairs with RETRIEVAL_DOCUMENT used during Step 2C ingestion!
+                # Asymmetric task_type: pairs with RETRIEVAL_DOCUMENT used during PDF ingestion!
                 task_type="RETRIEVAL_QUERY",
                 output_dimensionality=768,
             ),
@@ -218,7 +218,7 @@ class HybridRetriever:
                 "must be set in .env to use backend='vertex_vector_search'."
             )
 
-        # Lazy import so local mode doesn't require `google-cloud-aiplatform` until Step 2F
+        # Lazy import so local mode doesn't load `google-cloud-aiplatform` unless Vertex Vector Search is active
         from google.cloud import aiplatform
         from google.cloud.aiplatform.matching_engine.matching_engine_index_endpoint import (
             Namespace,

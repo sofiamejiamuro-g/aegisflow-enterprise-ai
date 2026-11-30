@@ -1,4 +1,4 @@
-"""Step 2B: Generate 6 realistic, zero-PII multilingual (ES/EN/PT) enterprise policy PDFs.
+"""Generate 6 realistic, zero-PII multilingual (ES/EN/PT) enterprise policy PDFs.
 
 Why generate our own synthetic PDFs with ReportLab instead of downloading random files?
 1. Zero PII & zero licensing risk — safe for GitHub, internal demos, and technical portfolios.
@@ -6,7 +6,7 @@ Why generate our own synthetic PDFs with ReportLab instead of downloading random
    clause codes (MX-402, BR-310, SLA-402), regional acronyms (CURP, RFC, PIX, IOF), and
    strict multi-tenant + role-based security boundaries.
 3. 100% known ground truth — lets us mathematically measure Recall@5, Faithfulness, and
-   prove 0% cross-tenant or role-escalation leaks in Day 2 & Day 5 benchmarks!
+   prove 0% cross-tenant or role-escalation leaks across automated benchmarks!
 """
 
 # Built-in JSON serializer to write our validated document catalog (`manifest.json`)

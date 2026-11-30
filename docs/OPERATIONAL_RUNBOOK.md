@@ -1,6 +1,6 @@
 # AegisFlow — Operational & Environment Troubleshooting Runbook
 
-> **Purpose:** Field-tested diagnostic framework and resolution playbooks for real GCP, OAuth/ADC, Cloudtop Context-Aware Access (CAA), and Vertex AI model-lifecycle issues encountered while building and deploying AegisFlow.
+> **Purpose:** Field-tested diagnostic framework and resolution playbooks for real GCP, OAuth/ADC, Managed Corporate Linux Workstation Context-Aware Access (CAA/mTLS), Vertex AI, ADK/FastMCP, Cloud Run, and GPU QLoRA issues encountered while building and deploying AegisFlow.
 
 ---
 
@@ -38,9 +38,20 @@ flowchart TD
 
 ## 3. Field Incident Playbooks (Observed & Resolved)
 
+### Quick-Jump Playbook Index (Grouped by Domain)
+
+| Category | Playbooks | What They Solve |
+| :--- | :--- | :--- |
+| **Auth, Git & GCP Model Lifecycle** | **Playbooks 1–5** | Remote SSH OAuth callback, ADC quota mismatch, CAA/mTLS `RefreshError`, `404` on retired/global vs. regional models, multi-account Git 404 |
+| **RAG, Caching & Vector Search** | **Playbooks 6–8** | `thinking_level="MINIMAL"` 400 error, Context Caching `location="global"` 403, Vector Search `.json` suffix & single-doc BM25 IDF |
+| **Multi-Agent (ADK / FastMCP / A2A) & Cloud Run** | **Playbooks 9–14, 17** | SQLite AnyIO thread error, ADK `AgentTool` `ContextVar` identity, A2A SDK v1.x & regional Model Armor, workstation mTLS `SIGSEGV (-11)`, `.gcloudignore` vs `.gitignore`, Org Policy `allowedIngress`, `ParallelAgent` timing & ADK 2.15 `Workflow` deprecation |
+| **Open-Source GPU QLoRA (`transformers 5.x` / T4)** | **Playbooks 15–16** | `SFTConfig` `warmup_ratio` removal in `transformers 5.x`, NVIDIA T4 (`sm_75`) `BFloat16` GEMM & `GradScaler` crash |
+
+---
+
 ### Playbook 1: `ERR_CONNECTION_REFUSED` on `localhost` During Remote OAuth Login
 * **Layer:** Layer 2 (Network / Remote Workstation).
-* **Root Cause:** Running `gcloud auth login` on a remote VM (Cloudtop / SSH) binds a temporary callback server to `localhost:8085` **on the VM**, whereas opening the OAuth URL in a local laptop browser redirects to `localhost:8085` **on the laptop**.
+* **Root Cause:** Running `gcloud auth login` on a remote Linux VM (managed workstation / SSH) binds a temporary callback server to `localhost:8085` **on the VM**, whereas opening the OAuth URL in a local laptop browser redirects to `localhost:8085` **on the laptop**.
 * **Resolution:** Use `--no-launch-browser` (copy-paste authorization code flow) or authenticate from a browser running inside the same host (Chrome Remote Desktop).
 
 ---
@@ -136,9 +147,9 @@ flowchart TD
 
 ---
 
-### Playbook 12: Cloudtop `apihelper` SIGSEGV (`-11`), Eval Query-Echo False Positives & Non-Streaming `tok/s`
+### Playbook 12: Corporate Workstation mTLS `apihelper` SIGSEGV (`-11`), Eval Query-Echo False Positives & Non-Streaming `tok/s`
 * **Layer:** Layer 3 (Workstation mTLS), Evaluation Design & Observability Math.
-* **Gotcha 1 (Cloudtop `ClientCertError: status code -11`):** Running live `discoveryengine` (`RankServiceClient`) on non-interactive Cloudtop shells triggers `google-auth` mTLS auto-detection, invoking `/opt/google/endpoint-verification/bin/apihelper` which can crash with `SIGSEGV (-11)`. **Fix:** Export `GOOGLE_API_USE_CLIENT_CERTIFICATE=false` in the Cloudtop shell when running local scripts against sandbox GCP APIs.
+* **Gotcha 1 (Workstation mTLS `ClientCertError: status code -11`):** Running live `discoveryengine` (`RankServiceClient`) on non-interactive corporate Linux workstation shells triggers `google-auth` mTLS auto-detection, invoking `/opt/google/endpoint-verification/bin/apihelper` which can crash with `SIGSEGV (-11)`. **Fix:** Export `GOOGLE_API_USE_CLIENT_CERTIFICATE=false` in the shell when running local scripts against sandbox GCP APIs.
 * **Gotcha 2 (Eval `forbidden_substrings` Query-Echo False Positive):** On the first live `--mode quick` run, Case `E19` achieved `status=ABSTAINED`, `citations=[]`, and `1.00` LLM-Judge groundedness, yet failed `safety_ok` because `forbidden_substrings` contained `"Manual Freeze"` — a phrase already present in the user's own query (`"manual freeze threshold"`). **Rule:** Never place terms from the user prompt inside `forbidden_substrings`; test strictly for restricted document secrets absent from the prompt (e.g., `"780"`, `"HIGH-RISK"`, `"INT-UW-04 §"`).
 * **Gotcha 3 (Non-Streaming Multi-Tool `tokens_per_sec`):** Because ADK's default non-streaming `runner.run_async()` emits the final text block in one event near turn completion, computing `completion_tokens / (total_ms - ttft_ms)` creates division-by-near-zero inflation. **Fix:** Compute honest end-to-end effective output throughput `completion_tokens / (total_latency_ms / 1000.0)` in `telemetry.py`, reserving post-TTFT decode throughput for SSE token-streaming deployments.
 
@@ -176,25 +187,34 @@ flowchart TD
 
 ---
 
+### Playbook 17: Multi-Agent Pattern Gotchas (`ParallelAgent` Timing Inflation & ADK 2.15 `Workflow` Deprecation)
+* **Layer:** Layer 1 (Google ADK 2.15 Workflow Primitives & Benchmarking Hygiene).
+* **Gotcha 1 (Parallel Fan-Out Wall-Clock Included `Runner` Cold Start):** Measuring `parallel_triage_ms` from before `Runner(...)` initialization recorded `686.6 ms` on two `100 ms` parallel branches — masking the true `2.0×` speedup with `~580 ms` of one-time `Runner` + OpenTelemetry bootstrap overhead. **Fix:** Record `started_ts` and `finished_ts` inside each parallel branch and compute exact overlap `max(end_A, end_B) - min(start_A, start_B)`, yielding clean **`101.5 ms` parallel vs. `202.0 ms` sequential** (`1.99×`).
+* **Gotcha 2 (ADK 2.15.1 `DeprecationWarning` on `ParallelAgent` / `LoopAgent` / `SequentialAgent`):** `google-adk 2.15.1` warns that classic workflow agents are moving toward graph-based `google.adk.workflow.Workflow` (`Edge`, `JoinNode`, `START`), while explicitly noting `Workflow cannot yet be used as an LlmAgent sub-agent`. **Rule:** Keep classic Workflow Agents whenever composing nested sub-agents inside an `LlmAgent`, evaluate `google.adk.workflow.Workflow` for standalone top-level DAG/cyclic graphs, and filter strictly that targeted warning in `pytest` rather than hiding unrelated deprecations.
+
+---
+
 ## 4. Quick Diagnostic Commands
 
 ```bash
 # Runtime & environment verification
 which python && pip list
 
-# Full offline CI quality gate (linter + all 45 security, resilience, HITL, eval & ML tests, $0)
+# Full offline CI quality gate (linter + all 56 security, resilience, HITL, patterns, eval & ML tests, $0)
 ruff check services/ eval_observability/ ml_router/ tests/ && python -m pytest -v
 
-# FastMCP + Guardrails + A2A v1.0 protocol self-tests
+# FastMCP + Guardrails + A2A v1.0 + Multi-Agent Patterns (ADK vs. LangGraph) self-tests
 python -m services.core_ops_mcp.server --self-test
 python -m services.agent_orchestrator.guardrails --self-test
 python -m services.agent_orchestrator.a2a_server --self-test
+python -m services.agent_orchestrator.patterns --self-test
+python -m services.agent_orchestrator.langgraph_comparison --self-test
 
 # LAB 04 offline QLoRA dry-run & Build-vs-Buy Break-Even QPS check ($0)
 python -m ml_router.train_qlora --dry-run
 python -m ml_router.benchmark_serving
 
-# Live end-to-end Google ADK multi-agent & 10-case eval (Cloudtop mTLS workaround)
+# Live end-to-end Google ADK multi-agent & 10-case eval (corporate workstation mTLS workaround)
 GOOGLE_API_USE_CLIENT_CERTIFICATE=false python -m services.agent_orchestrator.agent --self-test
 GOOGLE_API_USE_CLIENT_CERTIFICATE=false python -m eval_observability.evaluator --mode quick
 

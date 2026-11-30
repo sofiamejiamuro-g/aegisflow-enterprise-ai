@@ -1,6 +1,6 @@
 # AegisFlow Enterprise Production Hardening & VPC Blueprint
 
-> **Design Philosophy:** AegisFlow's reference implementation runs end-to-end in a lightweight sandbox (SQLite + local/GCP toggleable backends) so engineering teams can iterate and execute automated security CI in `< 2s` for \$0. This blueprint defines the exact **1:1 infrastructure hardening topology** required when promoting AegisFlow into a regulated financial institution (CNBV / Banxico, BACEN, PCI-DSS, SOC 2).
+> **Design Philosophy:** AegisFlow's reference implementation runs end-to-end in a lightweight sandbox (SQLite + local/GCP toggleable backends) so engineering teams can iterate and execute automated security CI (56 tests) in `~4.6s` for \$0. This blueprint defines the exact **1:1 infrastructure hardening topology** required when promoting AegisFlow into a regulated financial institution (CNBV / Banxico, BACEN, PCI-DSS, SOC 2).
 
 ---
 
@@ -64,37 +64,51 @@ All four AegisFlow containers build from the single hardened non-root [`Dockerfi
 export PROJECT_ID="aegisflow-sandbox"
 export REGION="us-central1"
 export IMAGE="us-central1-docker.pkg.dev/${PROJECT_ID}/aegisflow/aegisflow:v1"
+export RUNTIME_SA="aegisflow-runtime-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+export MA_TEMPLATE="projects/${PROJECT_ID}/locations/${REGION}/templates/aegisflow-guard-v1"
 
 # 1. Build & push once via Cloud Build
 gcloud builds submit --tag "${IMAGE}"
 
-# 2. Deploy Policy RAG FastMCP Server (Private IAM-authenticated)
+# 2. Deploy Policy RAG FastMCP Server (Private IAM-authenticated + Internal/LB Ingress)
 gcloud run deploy aegisflow-rag-mcp \
   --image "${IMAGE}" \
   --region "${REGION}" \
+  --service-account "${RUNTIME_SA}" \
+  --ingress internal-and-cloud-load-balancing \
   --no-allow-unauthenticated \
+  --min-instances 0 \
   --command "python" --args "-m,services.rag_mcp.server" \
   --set-env-vars "GCP_PROJECT_ID=${PROJECT_ID},GCP_LOCATION=${REGION},GENAI_LOCATION=global,VECTOR_BACKEND=local"
 
-# 3. Deploy Core Banking FastMCP Server (Private IAM-authenticated)
+# 3. Deploy Core Banking FastMCP Server (Private IAM-authenticated + Internal/LB Ingress)
 gcloud run deploy aegisflow-core-ops-mcp \
   --image "${IMAGE}" \
   --region "${REGION}" \
+  --service-account "${RUNTIME_SA}" \
+  --ingress internal-and-cloud-load-balancing \
   --no-allow-unauthenticated \
+  --min-instances 0 \
   --command "python" --args "-m,services.core_ops_mcp.server"
 
-# 4. Deploy Google ADK Orchestrator + Ops Copilot Web UI
+# 4. Deploy Google ADK Orchestrator + Ops Copilot Web UI + Live Model Armor
 gcloud run deploy aegisflow-orchestrator \
   --image "${IMAGE}" \
   --region "${REGION}" \
+  --service-account "${RUNTIME_SA}" \
+  --ingress internal-and-cloud-load-balancing \
   --no-allow-unauthenticated \
-  --set-env-vars "GCP_PROJECT_ID=${PROJECT_ID},GCP_LOCATION=${REGION},GENAI_LOCATION=global"
+  --min-instances 0 \
+  --set-env-vars "GCP_PROJECT_ID=${PROJECT_ID},GCP_LOCATION=${REGION},GENAI_LOCATION=global,VECTOR_BACKEND=local,GUARDRAIL_BACKEND=model_armor,MODEL_ARMOR_TEMPLATE=${MA_TEMPLATE}"
 
 # 5. Deploy Synchronous A2A v1.0 Server (for CX Agent Studio RemoteAgentTool)
 gcloud run deploy aegisflow-a2a \
   --image "${IMAGE}" \
   --region "${REGION}" \
+  --service-account "${RUNTIME_SA}" \
+  --ingress internal-and-cloud-load-balancing \
   --no-allow-unauthenticated \
+  --min-instances 0 \
   --command "python" --args "-m,services.agent_orchestrator.a2a_server" \
   --set-env-vars "GCP_PROJECT_ID=${PROJECT_ID},GCP_LOCATION=${REGION},GENAI_LOCATION=global,A2A_PUBLIC_PROTOCOL=https"
 ```
