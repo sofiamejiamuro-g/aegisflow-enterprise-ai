@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from pydantic import ValidationError
+
 from services.rag_mcp.models import CallerClaims, DocumentChunk, RetrievedChunk
 from services.rag_mcp.retriever import (
     HybridRetriever,

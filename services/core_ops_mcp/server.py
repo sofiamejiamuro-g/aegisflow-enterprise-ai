@@ -4,6 +4,17 @@ Exposes our SQLite-backed, tenant-isolated, idempotent banking ledger over the M
 Context Protocol (MCP) so BOTH Google ADK sub-agents and CX Agent Studio (CXAS) can
 invoke identical read and governed-write banking tools as a decoupled Cloud Run service.
 
+Architecture Tradeoff (Why MCP Here — and When a Plain REST API Is Also Valid):
+- Why MCP in AegisFlow: Allows multiple AI runtimes (Google ADK + CX Agent Studio) to
+  auto-discover schemas (`list_tools`) and share one tenant-isolated, idempotent governance
+  boundary with zero duplicated wrapper code — and seamlessly switches between $0 in-process
+  local tests and remote Cloud Run HTTPS (`CORE_OPS_MCP_URL`).
+- When a standard REST API is the right choice: A plain REST/OpenAPI service is equally
+  valid for single-runtime agents, traditional web/mobile frontends (see `app.py`), or
+  organizations standardizing on Apigee-managed REST gateways without an MCP layer. In a
+  real enterprise bank, this MCP server does NOT replace the legacy banking REST/mainframe
+  API — it acts as a thin, governed AI-facing MCP adapter in front of it.
+
 Exposed MCP Tools:
   1. `get_account`              -> Tenant-scoped account profile & Internal Risk Score.
   2. `list_transactions`        -> Tenant-scoped invoice/statement charges.

@@ -296,7 +296,17 @@ def save_index_artifacts(
 ) -> Path:
     """Save chunks, NumPy vectors, and Vertex AI Vector Search JSONL to disk.
 
-    Caching locally avoids re-paying embedding API calls while iterating on retrieval & evals!
+    Caching locally avoids re-paying embedding API calls while iterating on retrieval & evals.
+
+    PoC Scope & Scalability Disclaimer:
+      Saving `chunks.json` and `embeddings.npy` locally is an intentional PoC tradeoff suited
+      for small corpora (< ~50k chunks) and $0 offline CI. It is NOT maintainable at enterprise
+      scale (100k–1M+ chunks), where loading full matrices/JSON into every container replica
+      causes high RAM usage (~3 GB per 1M 768d float32 vectors), linear O(N) CPU scans, and
+      full-file rebuilds on document edits. Production scale promotes `vertex_datapoints.jsonl`
+      to Vertex AI Vector Search (`Tree-AH`/ScaNN + incremental Stream Updates), hydrates chunk
+      text from Cloud SQL / AlloyDB / Firestore / Spanner, and replaces in-memory BM25 with
+      managed hybrid search.
     """
     # Build folder path (e.g., `data/local_index/structure_aware`) and create it if needed.
     strategy_dir = output_root / strategy_name

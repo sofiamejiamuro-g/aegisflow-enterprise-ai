@@ -221,6 +221,12 @@ flowchart LR
 | **Pluggable Vector Backend** | `VectorBackend = Literal["local", "vertex_vector_search"]` | Enables instant **\$0** local iteration and fast CI unit tests while keeping a 1-switch path to deployed GCP Vertex AI Vector Search (paired with a teardown script to avoid idle hourly endpoint billing). |
 | **CXAS ↔ ADK Multi-Runtime via A2A + MCP** | CX Agent Studio front-door delegating via **A2A (`blocking=True`)** to code-first Google ADK agents sharing Cloud Run FastMCP servers | Pairs CXAS’s managed omnichannel/telephony UX with ADK’s custom Python HITL state machines & retries — using synchronous A2A SDK v1.x (`blocking=True`) so CXAS receives completed responses in one turn without polling. |
 
+> **PoC Scope & Conscious Tradeoffs:**
+> * **Local Index Artifacts (Step 2C):** Saving `chunks.json` and `embeddings.npy` locally works well for this small-corpus PoC (`$0` dev/CI), but is intentionally **not** meant for `100k–1M+` enterprise datasets — production promotes to Vertex AI Vector Search (`Tree-AH`/ScaNN + streaming upserts), DB-backed chunk hydration (Cloud SQL/AlloyDB/Firestore), and managed hybrid BM25.
+> * **Local Guardrails vs. Google Cloud Model Armor (Step 3C):** `GUARDRAIL_BACKEND=local` provides a fast (`~0.1 ms`), `$0` regex + Luhn baseline for known patterns and offline CI; production layers `GUARDRAIL_BACKEND=model_armor` on top for ML-based detection of subtle/paraphrased attacks, DLP, and centralized InfoSec policies.
+> * **Banking MCP vs. Standard REST API (Step 3A):** `core_ops_mcp` uses MCP here for cross-runtime auto-discovery (Google ADK + CXAS) behind one governance boundary, while a standard REST/OpenAPI service remains a valid option for single-runtime apps, web UIs (like `app.py`), or Apigee-standardized enterprises (in a real bank, MCP wraps existing legacy banking REST APIs rather than replacing them).
+> * **Local / Offline Testing:** In-process FastMCP, `:memory:` SQLite, and offline `pytest` fit this PoC and fast `$0` PR gates well; enterprise releases layer staging integration & load tests against private Cloud Run (IAM OIDC), Cloud SQL PostgreSQL HA, live Vector Search shards, and live Model Armor templates.
+
 ---
 
 ### 6.4 Measured Benchmarks (Modules 1 & 2 — Live on Google Cloud Vertex AI)

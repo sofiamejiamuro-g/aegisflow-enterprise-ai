@@ -39,7 +39,7 @@ jobs:
         run: ruff check services/ eval_observability/ tests/
 
       - name: Run deterministic offline security, resilience, HITL & eval unit tests
-        run: pytest -v
+        run: python -m pytest -v
 
       - name: Verify FastMCP Core Operations & A2A v1.0 AgentCard discovery
         run: |

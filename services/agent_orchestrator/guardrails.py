@@ -9,10 +9,15 @@ Wraps every agent turn with two deterministic security boundaries:
    tokens) matching `INT-COMP-05` before returning any text to the caller.
 
 Pluggable GCP Mode (`GUARDRAIL_BACKEND="local" | "model_armor"`):
-- `local` ($0 default): Runs deterministic multilingual regex + Luhn validation locally.
-- `model_armor` (GCP): Layers live Google Cloud Model Armor (`sanitizeUserPrompt` and
-  `sanitizeModelResponse`) over the regional endpoint
-  `https://modelarmor.<location>.rep.googleapis.com/v1/{template}:...` using ADC.
+- `local` ($0 PoC & offline CI default): Runs fast (~0.1 ms), deterministic ES/PT/EN regex
+  + Luhn validation locally. Ideal for catching known injection phrases and structured PII
+  formats with zero external dependencies, but regex alone cannot catch paraphrased,
+  obfuscated, or novel semantic attacks.
+- `model_armor` (Production defense-in-depth): Layers Google Cloud's managed ML-based AI
+  security firewall (`sanitizeUserPrompt` at ingress and `sanitizeModelResponse` at egress)
+  ON TOP of local rules over the regional endpoint
+  `https://modelarmor.<location>.rep.googleapis.com/v1/{template}:...` using ADC — adding
+  centralized InfoSec templates, ML jailbreak detection, and Sensitive Data Protection (DLP).
 """
 
 import json
