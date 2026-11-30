@@ -285,6 +285,9 @@ def _evaluate_model_on_test_split(
     sample_rows: list[dict[str, Any]] = []
 
     model.eval()
+    # Re-enable KV cache during inference evaluation for ~3x faster generation on T4/L4 GPUs
+    if hasattr(model, "config"):
+        model.config.use_cache = True
     for rec in test_records:
         # Feed ONLY system + user messages; let the model generate the assistant JSON!
         prompt_msgs = rec["messages"][:2]
@@ -429,7 +432,13 @@ def run_qlora_training(
         )
 
         # Step 6: Supervised Fine-Tuning via `trl.SFTTrainer` (streams live loss to W&B!)
+        # Guard against `trl` 0.12–0.14 (`max_seq_length`) vs. `trl` 0.15+ (`max_length`) API change
         adapter_dir.mkdir(parents=True, exist_ok=True)
+        length_kwarg = (
+            {"max_length": cfg.max_seq_length}
+            if "max_length" in SFTConfig.__dataclass_fields__
+            else {"max_seq_length": cfg.max_seq_length}
+        )
         sft_args = SFTConfig(
             output_dir=str(adapter_dir / "checkpoints"),
             num_train_epochs=cfg.num_train_epochs,
@@ -443,9 +452,9 @@ def run_qlora_training(
             save_strategy="epoch",
             bf16=(compute_dtype == torch.bfloat16 and use_cuda),
             fp16=(compute_dtype == torch.float16 and use_cuda),
-            max_length=cfg.max_seq_length,
             seed=cfg.seed,
             report_to="wandb" if use_wandb else "none",
+            **length_kwarg,
         )
 
         trainer = SFTTrainer(
