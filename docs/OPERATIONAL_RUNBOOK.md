@@ -171,8 +171,8 @@ flowchart TD
 ### Playbook 16: NVIDIA T4 GPU `RuntimeError: gemm input type BFloat16 ... compute capability 8.0 or higher`
 * **Layer:** Layer 1 (GPU Hardware Architecture — Turing `sm_75` vs. Ampere/Ada `sm_80+`).
 * **Observed Failure:** Inside `trl`'s `SFTTrainer` backward pass (`chunked_logprob.py`) on a Colab NVIDIA T4 GPU, training crashed with `RuntimeError: gemm input type at::BFloat16 and output type float is only supported for CUDA devices with compute capability 8.0 or higher`.
-* **Root Cause:** Newer PyTorch builds return `True` from `torch.cuda.is_bf16_supported()` on T4 GPUs via software emulation, even though T4 (`compute capability 7.5`) lacks native BFloat16 Tensor Core GEMM instructions required by fused `trl` kernels.
-* **Resolution:** Gate `bfloat16` strictly on hardware compute capability (`torch.cuda.get_device_capability(0)[0] >= 8`) in [`ml_router/train_qlora.py`](../ml_router/train_qlora.py) — automatically selecting hardware-native **`float16` on T4 (`sm_75`)** and **`bfloat16` on L4/A100/H100 (`sm_80+`)**.
+* **Root Cause:** (1) Newer PyTorch builds return `True` from `torch.cuda.is_bf16_supported()` on T4 GPUs via software emulation, even though T4 (`compute capability 7.5`) lacks native BFloat16 Tensor Core GEMM instructions required by fused `trl` kernels. (2) In `transformers 5.x`, `from_pretrained()` renamed `torch_dtype=` → `dtype=`, causing `Qwen2.5` to leave non-quantized weights (`embed_tokens`/`lm_head`) in config-default `bfloat16`, which then crashes PyTorch's `fp16` `GradScaler` (`_amp_foreach_non_finite_check_and_unscale_cuda not implemented for 'BFloat16'`).
+* **Resolution:** Gate `bfloat16` strictly on hardware compute capability (`torch.cuda.get_device_capability(0)[0] >= 8`), pass `dtype=` (falling back to `torch_dtype=` on `transformers 4.x`), and cast any leftover `bfloat16` parameters out of `bfloat16` on pre-Ampere GPUs in [`ml_router/train_qlora.py`](../ml_router/train_qlora.py) — guaranteeing clean hardware-native **`float16` on T4 (`sm_75`)** and **`bfloat16` on L4/A100/H100 (`sm_80+`)**.
 
 ---
 

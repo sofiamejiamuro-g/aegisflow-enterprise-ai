@@ -339,6 +339,7 @@ def run_qlora_training(
     """
     # Lazy imports keep serving/CI containers free of heavyweight GPU ML libraries
     import torch  # type: ignore[import-not-found]
+    import transformers  # type: ignore[import-not-found]
     from datasets import load_dataset  # type: ignore[import-not-found]
     from peft import LoraConfig, prepare_model_for_kbit_training  # type: ignore[import-not-found]
     from transformers import (  # type: ignore[import-not-found]
@@ -411,11 +412,17 @@ def run_qlora_training(
             else None
         )
 
+        # `transformers 5.x` renamed `torch_dtype=` -> `dtype=` (passed via `**kwargs`, so check
+        # major version directly!). Using the deprecated name lets Qwen2.5 default to `bfloat16`,
+        # crashing fp16 GradScaler on T4!
+        tf_major = int(str(getattr(transformers, "__version__", "4")).split(".")[0])
+        target_dtype = compute_dtype if use_cuda else torch.float32
+        dtype_kwarg = {"dtype": target_dtype} if tf_major >= 5 else {"torch_dtype": target_dtype}
         model = AutoModelForCausalLM.from_pretrained(
             cfg.base_model,
             quantization_config=quant_config,
             device_map="auto" if use_cuda else None,
-            torch_dtype=compute_dtype if use_cuda else torch.float32,
+            **dtype_kwarg,
         )
 
         # Step 4: Honest "BEFORE" benchmark — evaluate frozen zero-shot Base Model on test.jsonl
@@ -429,6 +436,15 @@ def run_qlora_training(
         # Step 5: Prepare 4-bit base weights + define PEFT LoRA adapter (`r=16`, `alpha=32`)
         if quant_config is not None:
             model = prepare_model_for_kbit_training(model)
+
+        # On pre-Ampere GPUs (e.g., NVIDIA T4 sm_75), ensure ZERO leftover bfloat16 tensors exist
+        # so PyTorch AMP `GradScaler` (`fp16=True`) never raises `not implemented for 'BFloat16'`.
+        if use_cuda and not supports_native_bf16:
+            for param in model.parameters():
+                if param.dtype == torch.bfloat16:
+                    param.data = param.data.to(
+                        torch.float32 if param.requires_grad else torch.float16
+                    )
 
         peft_config = LoraConfig(
             r=cfg.lora_r,
@@ -485,6 +501,13 @@ def run_qlora_training(
             peft_config=peft_config,
             **tok_kwarg,
         )
+        if use_cuda and not supports_native_bf16:
+            # Final defense-in-depth on T4: ensure all trainable LoRA params are fp32 (never bf16)
+            for param in trainer.model.parameters():
+                if param.requires_grad and param.dtype != torch.float32:
+                    param.data = param.data.to(torch.float32)
+                elif not param.requires_grad and param.dtype == torch.bfloat16:
+                    param.data = param.data.to(torch.float16)
         trainer.model.print_trainable_parameters()
         train_output = trainer.train()
 
