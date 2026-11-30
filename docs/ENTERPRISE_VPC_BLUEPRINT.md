@@ -58,7 +58,7 @@ Every AegisFlow interface (`VectorBackend`, `GuardrailBackend`, `RAG_MCP_URL`, `
 
 ## 3. Cloud Run Private Microservice Deployment Commands
 
-All four AegisFlow containers build from the single hardened non-root [`Dockerfile`](../Dockerfile) and deploy privately (`--no-allow-unauthenticated`):
+All four AegisFlow containers build from the single hardened non-root [`Dockerfile`](../Dockerfile) (with [`.gcloudignore`](../.gcloudignore)) and deploy privately (`--no-allow-unauthenticated` + `--ingress=internal-and-cloud-load-balancing`, live-verified in [`docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md`](./CLOUD_RUN_DEPLOYMENT_GUIDE.md)):
 
 ```bash
 export PROJECT_ID="aegisflow-sandbox"

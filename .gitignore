@@ -11,3 +11,5 @@ __pycache__/
 data/local_index/
 *.db
 *.sqlite3
+wandb/
+ml_router/artifacts/

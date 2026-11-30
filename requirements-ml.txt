@@ -1,0 +1,25 @@
+# AegisFlow LAB 04 — Open-Source ML Training, Experiment Tracking & Serving Benchmark Dependencies
+#
+# Architectural Separation (Serving vs. Training Runtime):
+#   - `requirements.txt` contains ONLY lightweight production serving libraries installed into
+#     our Cloud Run `Dockerfile` (keeping container builds fast and cold starts small).
+#   - `requirements-ml.txt` isolates heavyweight open-source ML experimentation & fine-tuning
+#     tools (Weights & Biases + Hugging Face ecosystem) used in LAB 04 (`ml_router/` & `--log-wandb`).
+#
+# GPU Runtime Note (Colab / Vertex AI Workbench / L4 VM):
+#   Install `torch` matching your CUDA version first (pre-installed on Colab/Colab Enterprise),
+#   plus `bitsandbytes>=0.43.0` on NVIDIA CUDA GPUs for 4-bit NF4 QLoRA quantization, and
+#   `vllm>=0.6.0` when running live self-hosted GPU serving benchmarks.
+
+# Experiment Tracking & Evaluation Dashboards
+wandb>=0.19.0
+
+# Hugging Face Open-Source ML Ecosystem (Dataset Engineering + PEFT/QLoRA Fine-Tuning)
+datasets>=3.0.0
+transformers>=4.46.0
+peft>=0.13.0
+trl>=0.12.0
+accelerate>=1.0.0
+
+# Classical ML Metrics (Stratified Splits, Macro F1, Confusion Matrix)
+scikit-learn>=1.5.0

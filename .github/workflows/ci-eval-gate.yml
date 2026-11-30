@@ -36,7 +36,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Static lint check (ruff)
-        run: ruff check services/ eval_observability/ tests/
+        run: ruff check services/ eval_observability/ ml_router/ tests/
 
       - name: Run deterministic offline security, resilience, HITL & eval unit tests
         run: python -m pytest -v

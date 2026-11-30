@@ -14,6 +14,7 @@ from eval_observability.evaluator import (
     evaluate_ci_gate,
     evaluate_deterministic_checks,
     load_eval_cases,
+    log_report_to_wandb,
     run_evaluation,
 )
 from services.agent_orchestrator.agent import AgentTurnResponse
@@ -164,3 +165,61 @@ def test_offline_owasp_eval_gate_passes_100_percent() -> None:
     assert report.status_accuracy == 1.0
     assert report.ci_gate_passed is True
     assert report.total_eval_cost_usd == 0.0
+
+
+def test_log_report_to_wandb_emits_scalars_and_tables() -> None:
+    """Verify W&B logger emits scalar metrics, per-case + FinOps tables, and finishes run ($0)."""
+    report = asyncio.run(
+        run_evaluation(
+            mode="offline",
+            dataset_path=GOLDEN_EVAL_PATH,
+            report_path=None,
+        )
+    )
+
+    logged_payloads: list[dict[str, object]] = []
+    finished = False
+
+    class _FakeRun:
+        url = "https://wandb.ai/demo/aegisflow-evals/runs/offline-test"
+
+        def finish(self) -> None:
+            nonlocal finished
+            finished = True
+
+    class _FakeTable:
+        def __init__(self, columns: list[str], data: list[list[object]]) -> None:
+            self.columns = columns
+            self.data = data
+
+    class _FakeWandb:
+        Table = _FakeTable
+
+        @staticmethod
+        def init(**kwargs: object) -> _FakeRun:
+            assert kwargs["project"] == "aegisflow-unit-test"
+            assert kwargs["mode"] == "offline"
+            return _FakeRun()
+
+        @staticmethod
+        def log(payload: dict[str, object]) -> None:
+            logged_payloads.append(payload)
+
+    meta = log_report_to_wandb(
+        report,
+        project="aegisflow-unit-test",
+        offline=True,
+        wandb_module=_FakeWandb,
+    )
+    assert finished is True
+    assert meta["logged_case_rows"] == 8
+    assert len(logged_payloads) == 1
+    payload = logged_payloads[0]
+    assert payload["eval/safety_pass_rate"] == 1.0
+    assert payload["eval/ci_gate_passed"] == 1
+    assert "finops/policy_a_per_1k_usd" in payload
+    assert "finops/policy_c_per_1k_usd" in payload
+    cases_table = payload["eval/cases_table"]
+    finops_table = payload["finops/policy_matrix_table"]
+    assert isinstance(cases_table, _FakeTable) and len(cases_table.data) == 8
+    assert isinstance(finops_table, _FakeTable) and len(finops_table.data) == 3

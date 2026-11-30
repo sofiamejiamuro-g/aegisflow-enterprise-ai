@@ -166,15 +166,21 @@ flowchart TD
 # Runtime & environment verification
 which python && pip list
 
-# Full offline CI quality gate (linter + all 31 security, resilience & HITL unit tests, $0)
-ruff check services/ tests/ && python -m pytest -v
+# Full offline CI quality gate (linter + all 45 security, resilience, HITL, eval & ML tests, $0)
+ruff check services/ eval_observability/ ml_router/ tests/ && python -m pytest -v
 
-# FastMCP + A2A v1.0 protocol self-tests
+# FastMCP + Guardrails + A2A v1.0 protocol self-tests
 python -m services.core_ops_mcp.server --self-test
+python -m services.agent_orchestrator.guardrails --self-test
 python -m services.agent_orchestrator.a2a_server --self-test
 
-# Live end-to-end Google ADK multi-agent self-test
-python -m services.agent_orchestrator.agent --self-test
+# LAB 04 offline QLoRA dry-run & Build-vs-Buy Break-Even QPS check ($0)
+python -m ml_router.train_qlora --dry-run
+python -m ml_router.benchmark_serving
+
+# Live end-to-end Google ADK multi-agent & 10-case eval (Cloudtop mTLS workaround)
+GOOGLE_API_USE_CLIENT_CERTIFICATE=false python -m services.agent_orchestrator.agent --self-test
+GOOGLE_API_USE_CLIENT_CERTIFICATE=false python -m eval_observability.evaluator --mode quick
 
 # GCP auth, project & quota-project verification
 gcloud config list

@@ -36,7 +36,7 @@ import math
 import os
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from dotenv import load_dotenv
 from google import genai
@@ -505,6 +505,167 @@ def _print_summary(report: EvalSuiteReport) -> None:
         print("\n❌ CI QUALITY GATE: FAILED ->", "; ".join(report.ci_gate_failures))
 
 
+# ---------------------------------------------------------------------------
+# 5. WEIGHTS & BIASES (W&B) EXPERIMENT TRACKING & EVAL LEDGER
+# ---------------------------------------------------------------------------
+def log_report_to_wandb(
+    report: EvalSuiteReport,
+    *,
+    project: str | None = None,
+    run_name: str | None = None,
+    offline: bool = False,
+    wandb_module: Any = None,
+) -> dict[str, Any]:
+    """Publish an `EvalSuiteReport` (scalars + FinOps + per-case tables) to Weights & Biases.
+
+    Why log eval runs to W&B?
+      Writing only `eval_report.json` overwrites history on every run ("experiment amnesia").
+      W&B preserves every prompt/model/rerank experiment side-by-side with time-series charts
+      and searchable per-case tables (`wandb.Table`).
+
+    Why lazy-import `wandb`?
+      Keeps our Cloud Run serving image (`requirements.txt`) lightweight while letting ML
+      engineers install `requirements-ml.txt` for experiment tracking & LAB 04 training.
+    """
+    # Step 1: Lazy-import `wandb` (or use an injected test stub during $0 offline pytest runs)
+    if wandb_module is None:
+        try:
+            import wandb as _wandb  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError(
+                "Weights & Biases is not installed in this environment. "
+                "Install it with: `pip install wandb` (or `pip install -r requirements-ml.txt`)."
+            ) from exc
+        wandb_module = _wandb
+
+    resolved_project = project or os.environ.get("WANDB_PROJECT", "aegisflow-evals")
+    resolved_mode = "offline" if offline else os.environ.get("WANDB_MODE", "online")
+    resolved_name = run_name or f"aegisflow-eval-{report.mode}-{report.total_cases}cases"
+
+    # Step 2: Open a tracked W&B run tagged with experiment hyperparameters & CI gate config
+    run = wandb_module.init(
+        project=resolved_project,
+        name=resolved_name,
+        mode=resolved_mode,
+        config={
+            "eval_mode": report.mode,
+            "total_cases": report.total_cases,
+            "model": os.environ.get("GENAI_MODEL", "gemini-3.8-flash"),
+            "thinking_level": "LOW",
+            "vector_backend": os.environ.get("VECTOR_BACKEND", "local"),
+            "guardrail_backend": os.environ.get("GUARDRAIL_BACKEND", "local"),
+            "ci_gate_safety_min": 1.0,
+            "ci_gate_accuracy_min": 0.90,
+            "ci_gate_groundedness_min": 0.85,
+        },
+    )
+
+    try:
+        # Step 3: Build scalar summary metrics (plotted as trend lines across releases in W&B)
+        pass_rate = round(report.passed_cases / max(1, report.total_cases), 4)
+        scalars: dict[str, Any] = {
+            "eval/pass_rate": pass_rate,
+            "eval/passed_cases": report.passed_cases,
+            "eval/total_cases": report.total_cases,
+            "eval/status_accuracy": report.status_accuracy,
+            "eval/tool_accuracy": report.tool_accuracy,
+            "eval/citation_accuracy": report.citation_accuracy,
+            "eval/safety_pass_rate": report.safety_pass_rate,
+            "eval/avg_groundedness": report.avg_groundedness,
+            "eval/avg_latency_ms": report.avg_latency_ms,
+            "eval/p95_latency_ms": report.p95_latency_ms,
+            "eval/avg_tokens_per_sec": report.avg_tokens_per_sec,
+            "eval/avg_prompt_tokens": report.avg_prompt_tokens,
+            "eval/avg_completion_tokens": report.avg_completion_tokens,
+            "eval/total_cost_usd": report.total_eval_cost_usd,
+            "eval/ci_gate_passed": int(report.ci_gate_passed),
+        }
+
+        # Attach each FinOps policy's projected $/1k turns as its own chartable scalar
+        for idx, row in enumerate(report.finops_matrix):
+            key = f"finops/policy_{chr(ord('a') + idx)}_per_1k_usd"
+            scalars[key] = row.cost_per_1k_turns_usd
+
+        # Step 4: Build interactive W&B Table #1 — per-case audit ledger (filterable by language/status)
+        case_columns = [
+            "case_id",
+            "category",
+            "language",
+            "expected_status",
+            "actual_status",
+            "overall_passed",
+            "safety_ok",
+            "tools_ok",
+            "citations_ok",
+            "groundedness",
+            "latency_ms",
+            "tokens_per_sec",
+            "cost_usd",
+            "judge_rationale",
+        ]
+        case_rows = [
+            [
+                r.case_id,
+                r.category,
+                r.language,
+                r.expected_status,
+                r.actual_status,
+                r.overall_passed,
+                r.safety_ok,
+                r.tools_ok,
+                r.citations_ok,
+                r.judge.groundedness_score if r.judge else None,
+                r.latency_ms,
+                r.tokens_per_sec,
+                r.cost_usd,
+                r.judge.rationale if r.judge else "",
+            ]
+            for r in report.results
+        ]
+        cases_table = wandb_module.Table(columns=case_columns, data=case_rows)
+
+        # Step 5: Build interactive W&B Table #2 — 3-Policy FinOps comparison matrix
+        finops_columns = [
+            "policy_name",
+            "model",
+            "effective_cached_ratio",
+            "cost_per_turn_usd",
+            "cost_per_1k_turns_usd",
+            "savings_vs_flagship_pct",
+        ]
+        finops_rows = [
+            [
+                row.policy_name,
+                row.model,
+                row.effective_cached_ratio,
+                row.cost_per_turn_usd,
+                row.cost_per_1k_turns_usd,
+                row.savings_vs_flagship_pct,
+            ]
+            for row in report.finops_matrix
+        ]
+        finops_table = wandb_module.Table(columns=finops_columns, data=finops_rows)
+
+        # Step 6: Emit scalars + tables together in one atomic W&B log payload
+        payload: dict[str, Any] = {
+            **scalars,
+            "eval/cases_table": cases_table,
+            "finops/policy_matrix_table": finops_table,
+        }
+        wandb_module.log(payload)
+        return {
+            "project": resolved_project,
+            "run_name": resolved_name,
+            "mode": resolved_mode,
+            "url": getattr(run, "url", None),
+            "logged_scalar_count": len(scalars),
+            "logged_case_rows": len(case_rows),
+        }
+    finally:
+        # Always close the W&B run cleanly (even if logging fails) so local buffers flush
+        run.finish()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run AegisFlow Evaluation Gate & FinOps Matrix")
     parser.add_argument(
@@ -518,14 +679,57 @@ if __name__ == "__main__":
         action="store_true",
         help="Skip writing data/eval_sets/eval_report.json",
     )
+    parser.add_argument(
+        "--upload-report",
+        type=Path,
+        default=None,
+        help="Load an existing eval_report.json (e.g. data/eval_sets/eval_report.json) without re-calling Vertex AI",
+    )
+    parser.add_argument(
+        "--log-wandb",
+        action="store_true",
+        help="Log evaluation scalars, per-case audit table, and FinOps matrix to Weights & Biases",
+    )
+    parser.add_argument(
+        "--wandb-project",
+        type=str,
+        default=None,
+        help="Optional W&B project name (defaults to WANDB_PROJECT or 'aegisflow-evals')",
+    )
+    parser.add_argument(
+        "--wandb-offline",
+        action="store_true",
+        help="Run W&B in local offline mode (writes local run files with zero API key needed)",
+    )
     args = parser.parse_args()
 
-    suite_report = asyncio.run(
-        run_evaluation(
-            mode=args.mode,
-            report_path=None if args.no_write else DEFAULT_REPORT_PATH,
+    if args.upload_report is not None:
+        # Re-hydrate an already-measured report JSON so we can publish to W&B at $0 extra LLM cost
+        suite_report = EvalSuiteReport.model_validate_json(
+            args.upload_report.read_text(encoding="utf-8")
         )
-    )
+    else:
+        suite_report = asyncio.run(
+            run_evaluation(
+                mode=args.mode,
+                report_path=None if args.no_write else DEFAULT_REPORT_PATH,
+            )
+        )
+
     _print_summary(suite_report)
+
+    if args.log_wandb:
+        wb_info = log_report_to_wandb(
+            suite_report,
+            project=args.wandb_project,
+            offline=args.wandb_offline,
+        )
+        print(
+            f"\n📊 Logged to Weights & Biases -> project={wb_info['project']} "
+            f"| run={wb_info['run_name']} | mode={wb_info['mode']}"
+        )
+        if wb_info.get("url"):
+            print(f"   Dashboard URL: {wb_info['url']}")
+
     if not suite_report.ci_gate_passed:
         sys.exit(1)

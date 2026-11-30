@@ -24,6 +24,7 @@
 17. [OpenTelemetry Distributed Tracing, FinOps Cost Accounting & Browser Ops Console](#17-opentelemetry-distributed-tracing-finops-cost-accounting--browser-ops-console)
 18. [Automated Evaluation Gate, Structured LLM-as-a-Judge & 3-Policy FinOps Matrix](#18-automated-evaluation-gate-structured-llm-as-a-judge--3-policy-finops-matrix)
 19. [Container Packaging (Dockerfile), Live vs. Blueprint Status, Enterprise VPC Primer & Quick Glossary](#19-container-packaging-dockerfile-live-vs-blueprint-status-enterprise-vpc-primer--quick-glossary)
+20. [Open-Source ML Routing (LAB 04: Hugging Face QLoRA + Weights & Biases + vLLM Serving Math)](#20-open-source-ml-routing-lab-04-hugging-face-qlora--weights--biases--vllm-serving-math)
 
 ---
 
@@ -567,6 +568,7 @@ Docker packages an application **together with its mini Linux OS, exact Python 3
 | **Vertex AI Vector Search (`restricts` ACLs)** | **Live-verified on GCP ✅** *(torn down when idle)* | `python scripts/04_vertex_vector_search.py --deploy` + `VECTOR_BACKEND=vertex_vector_search` (and `--teardown` after testing) |
 | **Google Cloud Model Armor** | **Live-verified on GCP ✅** (`aegisflow-guard-v1` in `us-central1`) | Active on Cloud Run `aegisflow-orchestrator`; locally run `python -m services.agent_orchestrator.guardrails --self-test --template ...` |
 | **Cloud Run Microservices (Private, Non-Root)** | **Live-verified on GCP ✅** (`orchestrator`, `rag-mcp`, `a2a` on `--ingress=internal-and-cloud-load-balancing` + `--no-allow-unauthenticated`) | Built once via Cloud Build (`aegisflow:v1`) using dedicated `aegisflow-runtime-sa`; full step-by-step CLI guide in [`docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md`](./CLOUD_RUN_DEPLOYMENT_GUIDE.md) |
+| **LAB 04 Open-Source ML Router (`ml_router/` + W&B)** | **Implemented & CPU dry-run / pytest verified ✅** (`630` stratified rows, `1.26%` LoRA math, `0.255 QPS` break-even) | Run `pip install -r requirements-ml.txt bitsandbytes` + `python -m ml_router.train_qlora --train` on a T4/L4 GPU (Colab / Vertex Workbench) and `--log-wandb` with a W&B API key |
 | **Enterprise Shared VPC / PSC / Apigee X / VPC-SC / CMEK / Cloud SQL HA** | **Reference Blueprint & Terraform sketch, NOT deployed yet** | Provisioned by bank Cloud/InfoSec teams when promoting from sandbox to regulated production |
 
 ### Plain-English Enterprise VPC Primer ([`docs/ENTERPRISE_VPC_BLUEPRINT.md`](./ENTERPRISE_VPC_BLUEPRINT.md))
@@ -585,3 +587,56 @@ Think of the regulated banking topology as **three concentric layers of a physic
 * **MRL (Matryoshka Representation Learning):** Truncating `gemini-embedding-001` from 3,072 → 768 dimensions to cut vector RAM & latency `~4×` with negligible recall loss.
 * **PSC / VPC-SC / CMEK / WIF:** GCP enterprise primitives — **Private Service Connect** (private service tunnels), **VPC Service Controls** (data-exfiltration perimeter), **Customer-Managed Encryption Keys** (bank-owned Cloud KMS keys), and **Workload Identity Federation** (keyless OIDC auth from GitHub Actions to GCP).
 * **EOF (End of File):** Marker or signal indicating no more bytes remain in a file or stream (e.g., `%%EOF` in PDFs or heredoc terminators).
+
+---
+
+## 20. Open-Source ML Routing (LAB 04: Hugging Face QLoRA + Weights & Biases + vLLM Serving Math)
+
+### The Enterprise "Build vs. Buy" Question ([`ml_router/`](../ml_router/))
+Modules 1–3 use managed **Vertex AI Gemini 3.8 Flash** (`$0` idle, instant policy updates via RAG). **LAB 04** builds the open-source ML counterpart — fine-tuning a compact open-weight model (**`Qwen/Qwen2.5-1.5B-Instruct`** or **`google/gemma-3-1b-it`**) to classify ES/PT/EN/Spanglish financial requests into strict JSON across all 7 AegisFlow routes (`auto_refund`, `hitl_pause`, `underwriting_freeze`, `policy_qa`, `abstention`, `acl_probe`, `prompt_injection`) — and quantifies the exact traffic volume where self-hosting beats serverless APIs.
+
+```mermaid
+flowchart LR
+    subgraph PREP["1. Data Prep (Hugging Face datasets)"]
+        RAW["630 Zero-PII ES/PT/EN/Spanglish Examples"] --> DS["Stratified 80/10/10 train / val / test (Chat JSONL)"]
+    end
+
+    subgraph TRAIN["2. QLoRA Fine-Tuning (HF transformers + bitsandbytes + peft + trl)"]
+        BASE["Open-Weight Base (Qwen2.5-1.5B / Gemma 1B)"] -->|"Q: 4-bit NF4 (3.64x VRAM cut)"| QBASE["Frozen 4-bit Base (0.79 GB)"]
+        DS --> SFT["SFTTrainer updates ONLY 1.26% LoRA adapters (r=16, alpha=32)"]
+        QBASE --> SFT
+        SFT --> ADAPTER["Tiny LoRA Adapter (~30 MB safetensors)"]
+    end
+
+    subgraph TRACK["3. Experiment Tracking (Weights & Biases)"]
+        WB["W&B Dashboard: Loss Curves · Macro F1 · Eval Tables · FinOps"]
+    end
+
+    SFT -.->|"Live training loss & Base vs QLoRA table"| WB
+
+    subgraph SERVE["4. Online Serving & Build-vs-Buy Math (vLLM vs Gemini API)"]
+        ADAPTER --> VLLM["vLLM on NVIDIA L4 GPU (Continuous Batching)"]
+        VLLM --> MATH{"Traffic >= Break-Even QPS?"}
+        MATH -->|"No (Low/Bursty Traffic)"| BUY["Buy: Gemini 3.8 Flash + Context Cache ($0 idle)"]
+        MATH -->|"Yes (Sustained Scale / Private VPC)"| BUILD["Build: Self-Hosted QLoRA on vLLM"]
+    end
+```
+
+### The Golden Rule: Prompting/RAG vs. Fine-Tuning (QLoRA)
+* **Use RAG + Prompting (Gemini Flash)** for **facts and policies that change** (update a PDF in seconds with zero retraining!) and for **90% of workloads** below GPU break-even.
+* **Use QLoRA Fine-Tuning + vLLM** for **high-volume, narrow specialist behavior** (fast `< 50 ms` intent routing with a 2-line prompt, proprietary multi-thousand-class taxonomies, strict JSON schemas, or air-gapped VPC sovereignty) once sustained traffic justifies 24/7 GPU compute.
+
+### Serving vs. Training Dependency Separation ([`requirements-ml.txt`](../requirements-ml.txt))
+Heavyweight ML training and tracking packages (`wandb`, Hugging Face `datasets`, `transformers`, `peft`, `trl`, `accelerate`, `scikit-learn`) are intentionally isolated in [`requirements-ml.txt`](../requirements-ml.txt) so our Cloud Run serving [`Dockerfile`](../Dockerfile) (`requirements.txt`) stays lean with fast cold starts.
+
+### Measured Analytical & Live-Anchored LAB 04 Metrics (`python -m ml_router.train_qlora --dry-run` & `benchmark_serving`)
+* **Dataset Engineering ([`ml_router/dataset_builder.py`](../ml_router/dataset_builder.py)):** `630` zero-PII examples (`504` train / `63` validation / `63` test, exact `72/9/9` per class across all 7 routes, zero train/val/test query overlap).
+* **4-bit NF4 QLoRA Footprint ([`ml_router/train_qlora.py`](../ml_router/train_qlora.py)):** Adapting all 7 attention + gated-MLP projections (`r=16`, `lora_alpha=32`) trains **`19.61M` parameters (`1.26%` of `1,543M`)**, compresses weights from **`2.87 GB` FP16 → `0.79 GB` 4-bit NF4 (`3.64×`)**, and fits comfortably in **`~2.88 GB` peak training VRAM** (runs on a single T4 16GB or L4 24GB GPU).
+* **Build-vs-Buy Break-Even Math ([`ml_router/benchmark_serving.py`](../ml_router/benchmark_serving.py)):** Anchored to our live Step 2 Vertex AI eval (`Gemini 3.8 Flash`: `$2.400/1k`; `Flash + Context Cache`: `$1.833/1k`) vs. **2× NVIDIA L4 Multi-Zone HA (`$0.84/hr` each = `$1,226.40/mo`)**:
+  * **Full-turn offload break-even:** **`0.255 QPS` (`~669k turns/month`)** — below this, serverless Gemini Flash + Context Cache wins cleanly (`$241/mo` at `0.05 QPS` vs. `$1,226/mo` fixed GPU); at `5.0 QPS` (`13.1M turns/mo`), HA vLLM drops unit cost to **`$0.0933 / 1k turns`** vs. `$24,086/mo` unoptimized full-turn API calls. *(For a short 200-token router-only Gemini Flash call at `~$0.10/1k`, break-even shifts up to `~4.6 QPS` / `~12M calls/month`.)*
+* **Weights & Biases Integration (`evaluator.py --log-wandb` + `train_qlora.py`):** Logs scalar accuracy/groundedness/p95/`tok/s`/FinOps charts plus interactive `wandb.Table` ledgers, verified offline at `$0` in [`tests/test_eval_harness.py`](../tests/test_eval_harness.py) and [`tests/test_ml_router.py`](../tests/test_ml_router.py) (**45 total offline pytest tests**).
+
+### Real-World Enterprise Use Cases Using This Exact 4-Tool Stack
+1. **Airlines & Contact Centers (High-Volume Omnichannel Triage):** Fine-tune a 1.5B–4B router with HF + QLoRA on 5,000 ES/PT/EN support transcripts, track per-intent F1 in W&B, and serve on vLLM (`< 50 ms`) to triage 90% of routine tickets before escalating complex disputes to Gemini.
+2. **Retail & E-Commerce (Catalog Normalization & Search Rewriting):** Train a tiny QLoRA specialist on proprietary multi-thousand-node product taxonomies, audit exact-match JSON accuracy in W&B, and serve at 500+ QPS on vLLM GPUs far above the break-even threshold.
+3. **Healthcare & Insurance (Private-VPC Clinical Coding):** Fine-tune on de-identified discharge notes to map ICD-10 medical billing codes, audit specialty slices in W&B, and host privately on vLLM inside a locked-down VPC.
