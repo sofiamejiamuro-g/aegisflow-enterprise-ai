@@ -17,7 +17,11 @@ from eval_observability.evaluator import (
     run_evaluation,
 )
 from services.agent_orchestrator.agent import AgentTurnResponse
-from services.agent_orchestrator.telemetry import TurnTraceSummary
+from services.agent_orchestrator.telemetry import (
+    TurnTracer,
+    TurnTraceSummary,
+    compute_tokens_per_sec,
+)
 
 GOLDEN_EVAL_PATH = (
     Path(__file__).resolve().parents[1] / "data" / "eval_sets" / "golden_agent_evals.json"
@@ -131,6 +135,18 @@ def test_compute_p95_nearest_rank() -> None:
     """Verify p95 helper handles latency distributions deterministically."""
     assert compute_p95([]) == 0.0
     assert compute_p95([100.0, 200.0, 300.0, 400.0, 5000.0]) == 5000.0
+
+
+def test_tokens_per_sec_calculation_and_tracer_summary() -> None:
+    """Verify effective output throughput (`tokens_per_sec`) handles edge cases & live traces."""
+    assert compute_tokens_per_sec(0, 1000.0) == 0.0
+    assert compute_tokens_per_sec(100, 0.0) == 0.0
+    assert compute_tokens_per_sec(250, 2500.0) == 100.0
+
+    tracer = TurnTracer(model="gemini-3.8-flash")
+    tracer.record_llm_usage(prompt_tokens=1000, completion_tokens=120)
+    summary = tracer.finalize()
+    assert summary.tokens_per_sec > 0.0
 
 
 def test_offline_owasp_eval_gate_passes_100_percent() -> None:

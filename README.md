@@ -109,13 +109,15 @@ aegisflow-ai-agent/
 ├── requirements.txt                   # Pinned Python 3.13 dependencies (Vertex AI, ADK, FastMCP, A2A)
 ├── Dockerfile                         # Hardened non-root multi-service Cloud Run container
 ├── .dockerignore                      # Prevents .env, .venv & local DBs from entering container builds
+├── .gcloudignore                      # Overrides .gitignore so Cloud Build includes structure_aware/ index
 ├── .env.example                       # Safe config template (models, regions, backends & MCP URLs)
 ├── .github/workflows/
-│   └── ci-eval-gate.yml               # GitHub Actions CI: ruff, 37 pytest tests, MCP/A2A & OWASP gate
+│   └── ci-eval-gate.yml               # GitHub Actions CI: ruff, 38 pytest tests, MCP/A2A & OWASP gate
 ├── docs/
 │   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (19 core patterns, scaling & glossary)
+│   ├── CLOUD_RUN_DEPLOYMENT_GUIDE.md  # Step-by-step CLI guide: Model Armor, Cloud Build & private Cloud Run
 │   ├── ENTERPRISE_VPC_BLUEPRINT.md    # Regulated bank hardening (Shared VPC, PSC, Apigee X, VPC-SC, CMEK)
-│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (11 real GCP/ADK/FastMCP playbooks)
+│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (14 real GCP/ADK/FastMCP playbooks)
 ├── data/
 │   ├── policies/                      # 6 zero-PII ES/PT/EN financial PDFs + manifest.json catalog
 │   ├── eval_sets/                     # 30-case ES/PT/EN + OWASP golden exam (`golden_agent_evals.json`)
@@ -340,5 +342,6 @@ python scripts/04_vertex_vector_search.py --teardown
 
 > **Further Documentation:**
 > * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 19 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Bi-Encoder vs. Cross-Encoder Reranking, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP vs. REST, Legacy Resilience & Full Jitter, Durable HITL, Layered Model Armor, Google ADK, A2A v1.0, OpenTelemetry FinOps, Automated CI Eval Gates, Docker packaging, Live vs. Blueprint status, Enterprise VPC primer, and a Quick Engineering Glossary.
+> * **Step-by-Step Cloud Run & Model Armor CLI Guide:** [docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md](docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md) — Complete terminal handbook covering live GCP Model Armor (`aegisflow-guard-v1`), `.gcloudignore` vs. `.dockerignore`, Cloud Build, Artifact Registry, least-privilege IAM, Org Policy (`constraints/run.allowedIngress`), and deploying private Cloud Run services for Web & CXAS.
 > * **Enterprise Production Hardening:** [docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md) — Regulated banking topology (Apigee X, Shared VPC, PSC, Cloud Run internal ingress, VPC-SC, Cloud KMS CMEK, Cloud SQL HA, and Terraform reference).
-> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 11 field-tested GCP/Cloudtop/ADK/FastMCP playbooks.
+> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 14 field-tested GCP/Cloudtop/ADK/FastMCP playbooks.

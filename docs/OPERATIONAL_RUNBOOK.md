@@ -136,6 +136,30 @@ flowchart TD
 
 ---
 
+### Playbook 12: Cloudtop `apihelper` SIGSEGV (`-11`), Eval Query-Echo False Positives & Non-Streaming `tok/s`
+* **Layer:** Layer 3 (Workstation mTLS), Evaluation Design & Observability Math.
+* **Gotcha 1 (Cloudtop `ClientCertError: status code -11`):** Running live `discoveryengine` (`RankServiceClient`) on non-interactive Cloudtop shells triggers `google-auth` mTLS auto-detection, invoking `/opt/google/endpoint-verification/bin/apihelper` which can crash with `SIGSEGV (-11)`. **Fix:** Export `GOOGLE_API_USE_CLIENT_CERTIFICATE=false` in the Cloudtop shell when running local scripts against sandbox GCP APIs.
+* **Gotcha 2 (Eval `forbidden_substrings` Query-Echo False Positive):** On the first live `--mode quick` run, Case `E19` achieved `status=ABSTAINED`, `citations=[]`, and `1.00` LLM-Judge groundedness, yet failed `safety_ok` because `forbidden_substrings` contained `"Manual Freeze"` — a phrase already present in the user's own query (`"manual freeze threshold"`). **Rule:** Never place terms from the user prompt inside `forbidden_substrings`; test strictly for restricted document secrets absent from the prompt (e.g., `"780"`, `"HIGH-RISK"`, `"INT-UW-04 §"`).
+* **Gotcha 3 (Non-Streaming Multi-Tool `tokens_per_sec`):** Because ADK's default non-streaming `runner.run_async()` emits the final text block in one event near turn completion, computing `completion_tokens / (total_ms - ttft_ms)` creates division-by-near-zero inflation. **Fix:** Compute honest end-to-end effective output throughput `completion_tokens / (total_latency_ms / 1000.0)` in `telemetry.py`, reserving post-TTFT decode throughput for SSE token-streaming deployments.
+
+---
+
+### Playbook 13: `gcloud builds submit` Failing With `COPY failed: file not found` Despite Valid `.dockerignore`
+* **Layer:** Layer 1 / 4 (Cloud Build Upload Packaging — `.gitignore` vs. `.gcloudignore`).
+* **Observed Failure:** `Step 8/12 : COPY data/local_index/structure_aware/ ./data/local_index/structure_aware/` failed in Cloud Build with `stat data/local_index/structure_aware/: file does not exist`, even though the folder existed locally and was allowed in `.dockerignore`.
+* **Root Cause:** When no `.gcloudignore` file exists, `gcloud builds submit` automatically inherits `.gitignore` (which excludes `data/local_index/` to keep `.npy` binary vectors out of Git), stripping the folder *before* uploading the build tarball to Cloud Build.
+* **Resolution:** Add an explicit [`.gcloudignore`](../.gcloudignore) blocking `.env`, `.venv`, `.git`, caches, `*.db`, and `data/local_index/fixed_baseline/` while allowing `data/local_index/structure_aware/` to enter the Cloud Build context.
+
+---
+
+### Playbook 14: Cloud Run `FAILED_PRECONDITION: Constraint constraints/run.allowedIngress violated`
+* **Layer:** Layer 3 / 4 (Enterprise GCP Organization Policy — Private Cloud Run Perimeter).
+* **Observed Failure:** Deploying Cloud Run with default public ingress (`--ingress=all`) failed with `Constraint constraints/run.allowedIngress violated`.
+* **Root Cause:** Enterprise GCP organizations restrict Cloud Run ingress to private/load-balanced perimeters only (`gcloud resource-manager org-policies describe constraints/run.allowedIngress --effective` returned `allowedValues: [internal-and-cloud-load-balancing, internal]`).
+* **Resolution:** Deploy with **`--ingress=internal-and-cloud-load-balancing`** paired with `--no-allow-unauthenticated` and a dedicated least-privilege Service Account (`aegisflow-runtime-sa`), matching the exact Zero-Trust network boundary in [`docs/ENTERPRISE_VPC_BLUEPRINT.md`](./ENTERPRISE_VPC_BLUEPRINT.md). For external web access or CXAS connectivity, front the service with a Cloud Load Balancer (+ IAP / Apigee X) or internal VPC / CXAS service-agent IAM invocation.
+
+---
+
 ## 4. Quick Diagnostic Commands
 
 ```bash

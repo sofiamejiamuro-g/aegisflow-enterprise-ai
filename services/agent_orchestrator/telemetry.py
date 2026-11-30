@@ -5,7 +5,7 @@ Instruments every agent turn with real OpenTelemetry spans (`guardrail.ingress`,
 and produces a structured `TurnTraceSummary` containing:
 - `trace_id` (standard 32-hex OTel trace identifier for Cloud Trace correlation)
 - Per-step span latencies (`duration_ms`) and status (`OK` / `ERROR`)
-- Streaming Time-To-First-Token (`ttft_ms`) and total turn latency (`total_latency_ms`)
+- Streaming Time-To-First-Token (`ttft_ms`), total turn latency (`total_latency_ms`), and effective output throughput (`tokens_per_sec`)
 - Token breakdown (`prompt_tokens`, `cached_tokens`, `completion_tokens`)
 - Estimated per-turn FinOps USD cost (`cost_usd`) reflecting Vertex AI's 90% cached-read discount
 """
@@ -69,6 +69,18 @@ def estimate_cost_usd(
     return round(cost, 6)
 
 
+def compute_tokens_per_sec(completion_tokens: int, latency_ms: float) -> float:
+    """Compute effective output throughput (`tokens/sec`) from completion tokens and latency.
+
+    In multi-tool, non-streaming ADK turns, `total_latency_ms` represents the end-to-end
+    turn duration; returning `completion_tokens / (latency_ms / 1000.0)` gives an honest,
+    monotonic effective output rate without division-by-near-zero distortion.
+    """
+    if completion_tokens <= 0 or latency_ms <= 0.0:
+        return 0.0
+    return round(completion_tokens / max(latency_ms / 1000.0, 1e-3), 2)
+
+
 class SpanRecord(BaseModel):
     """Serializable summary of one OpenTelemetry span inside an agent turn."""
 
@@ -88,6 +100,7 @@ class TurnTraceSummary(BaseModel):
     prompt_tokens: int = Field(default=0, ge=0)
     cached_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
+    tokens_per_sec: float = Field(default=0.0, ge=0.0)
     cost_usd: float = Field(default=0.0, ge=0.0)
     spans: list[SpanRecord] = Field(default_factory=list)
 
@@ -176,6 +189,7 @@ class TurnTracer:
     def finalize(self) -> TurnTraceSummary:
         """Return the finalized end-to-end trace & FinOps cost report for this turn."""
         total_ms = round((time.perf_counter() - self._start_ts) * 1000.0, 2)
+        tok_per_sec = compute_tokens_per_sec(self.completion_tokens, total_ms)
         cost = estimate_cost_usd(
             model=self.model,
             prompt_tokens=self.prompt_tokens,
@@ -190,6 +204,7 @@ class TurnTracer:
             prompt_tokens=self.prompt_tokens,
             cached_tokens=self.cached_tokens,
             completion_tokens=self.completion_tokens,
+            tokens_per_sec=tok_per_sec,
             cost_usd=cost,
             spans=list(self.spans),
         )

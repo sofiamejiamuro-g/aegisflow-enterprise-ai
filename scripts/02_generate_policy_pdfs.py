@@ -1,7 +1,7 @@
 """Step 2B: Generate 6 realistic, zero-PII multilingual (ES/EN/PT) enterprise policy PDFs.
 
 Why generate our own synthetic PDFs with ReportLab instead of downloading random files?
-1. Zero PII & zero licensing risk — safe for GitHub, internal demos, and Zipline portfolios.
+1. Zero PII & zero licensing risk — safe for GitHub, internal demos, and technical portfolios.
 2. Real enterprise difficulty — multi-page layouts, multi-column financial tables, exact
    clause codes (MX-402, BR-310, SLA-402), regional acronyms (CURP, RFC, PIX, IOF), and
    strict multi-tenant + role-based security boundaries.

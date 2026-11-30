@@ -704,7 +704,8 @@
         .join("");
 
       const ttftLabel = trace.ttft_ms != null ? `TTFT ${Number(trace.ttft_ms).toFixed(0)} ms &middot; ` : "";
-      const traceSummary = `OTel Trace ${escapeHtml((trace.trace_id || "").slice(0, 12))} &middot; ${Number(trace.total_latency_ms || 0).toFixed(0)} ms &middot; ${ttftLabel}${trace.prompt_tokens || 0} in / ${trace.completion_tokens || 0} out &middot; $${Number(trace.cost_usd || 0).toFixed(6)}`;
+      const tpsLabel = trace.tokens_per_sec > 0 ? `${Number(trace.tokens_per_sec).toFixed(1)} tok/s &middot; ` : "";
+      const traceSummary = `OTel Trace ${escapeHtml((trace.trace_id || "").slice(0, 12))} &middot; ${Number(trace.total_latency_ms || 0).toFixed(0)} ms &middot; ${ttftLabel}${tpsLabel}${trace.prompt_tokens || 0} in / ${trace.completion_tokens || 0} out &middot; $${Number(trace.cost_usd || 0).toFixed(6)}`;
 
       div.innerHTML = `
         <div class="msg-meta">

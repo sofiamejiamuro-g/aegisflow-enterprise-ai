@@ -1,0 +1,22 @@
+# Google Cloud Build upload ignore rules (overrides default `.gitignore` fallback).
+#
+# Why do we need `.gcloudignore` alongside `.dockerignore`?
+# When `.gcloudignore` is absent, `gcloud builds submit` inherits `.gitignore` — which
+# ignores `data/local_index/` so binary embeddings stay out of Git. That caused Cloud
+# Build to strip `data/local_index/structure_aware/` before `Dockerfile` Step 8 could
+# `COPY` it into the container image. This file keeps secrets/bloat out while letting
+# `data/local_index/structure_aware/` upload cleanly for Cloud Run builds.
+
+.git
+.gitignore
+.venv
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/core_ops/*.db
+data/local_index/fixed_baseline/
+data/local_index/vertex_vector_search_state.json

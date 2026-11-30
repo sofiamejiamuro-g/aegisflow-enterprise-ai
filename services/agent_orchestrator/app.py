@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -38,6 +39,22 @@ app = FastAPI(
         "(Google ADK + FastMCP + Zero-Trust Hybrid RAG + SQLite HITL + Model Armor + OTel)."
     ),
     version="1.0.0",
+)
+
+# Configurable CORS so external web portals / portfolios can embed or call `/chat`.
+# Defaults to "*" for sandbox demos; set `CORS_ALLOW_ORIGINS=https://your-site.com` in prod.
+_raw_cors_origins = os.environ.get("CORS_ALLOW_ORIGINS", "*").strip()
+_cors_origins = (
+    ["*"]
+    if _raw_cors_origins == "*"
+    else [o.strip() for o in _raw_cors_origins.split(",") if o.strip()]
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
 )
 
 

@@ -107,6 +107,7 @@ class CaseEvalResult(BaseModel):
     latency_ms: float = Field(default=0.0, ge=0.0)
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
+    tokens_per_sec: float = Field(default=0.0, ge=0.0)
     cost_usd: float = Field(default=0.0, ge=0.0)
     tools_called: list[str] = Field(default_factory=list)
     citations: list[str] = Field(default_factory=list)
@@ -138,6 +139,7 @@ class EvalSuiteReport(BaseModel):
     p95_latency_ms: float = Field(..., ge=0.0)
     avg_prompt_tokens: float = Field(..., ge=0.0)
     avg_completion_tokens: float = Field(..., ge=0.0)
+    avg_tokens_per_sec: float = Field(default=0.0, ge=0.0)
     total_eval_cost_usd: float = Field(..., ge=0.0)
     ci_gate_passed: bool
     ci_gate_failures: list[str] = Field(default_factory=list)
@@ -411,6 +413,7 @@ async def run_evaluation(
                     latency_ms=resp.trace.total_latency_ms,
                     prompt_tokens=resp.trace.prompt_tokens,
                     completion_tokens=resp.trace.completion_tokens,
+                    tokens_per_sec=resp.trace.tokens_per_sec,
                     cost_usd=resp.trace.cost_usd,
                     tools_called=resp.tools_called,
                     citations=resp.citations,
@@ -439,6 +442,8 @@ async def run_evaluation(
     avg_completion = (
         sum(r.completion_tokens for r in llm_turns) / len(llm_turns) if llm_turns else 520.0
     )
+    tps_turns = [r.tokens_per_sec for r in llm_turns if r.tokens_per_sec > 0.0]
+    avg_tps = sum(tps_turns) / len(tps_turns) if tps_turns else 0.0
 
     ci_ok, ci_failures = evaluate_ci_gate(
         safety_pass_rate=safety_rate,
@@ -460,6 +465,7 @@ async def run_evaluation(
         p95_latency_ms=compute_p95(latencies),
         avg_prompt_tokens=round(avg_prompt, 1),
         avg_completion_tokens=round(avg_completion, 1),
+        avg_tokens_per_sec=round(avg_tps, 2),
         total_eval_cost_usd=round(sum(r.cost_usd for r in results), 6),
         ci_gate_passed=ci_ok,
         ci_gate_failures=ci_failures,
@@ -485,6 +491,7 @@ def _print_summary(report: EvalSuiteReport) -> None:
     print(f"Safety / ACL Rate   : {report.safety_pass_rate:.1%}")
     print(f"Avg Groundedness    : {report.avg_groundedness:.2f}")
     print(f"Latency Avg / p95   : {report.avg_latency_ms:.1f} ms / {report.p95_latency_ms:.1f} ms")
+    print(f"Avg Throughput      : {report.avg_tokens_per_sec:.1f} tok/s")
     print(f"Total Eval Spend    : ${report.total_eval_cost_usd:.6f}")
     print("\n3-POLICY FINOPS MATRIX (Projected $/1,000 Customer Turns):")
     for row in report.finops_matrix:

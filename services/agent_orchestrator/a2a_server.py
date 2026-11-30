@@ -156,8 +156,12 @@ if __name__ == "__main__":
     else:
         import uvicorn
 
-        port = int(os.environ.get("PORT", "8082"))
+        bind_port = int(os.environ.get("PORT", "8082"))
         public_host = os.environ.get("A2A_PUBLIC_HOST", "localhost")
         public_proto = os.environ.get("A2A_PUBLIC_PROTOCOL", "http")
-        app = create_a2a_app(host=public_host, port=port, protocol=public_proto)
-        uvicorn.run(app, host="0.0.0.0", port=port)
+        # On Cloud Run, the container binds internally to `$PORT` (8080), while external
+        # HTTPS callers (such as CX Agent Studio) connect over standard HTTPS port 443.
+        default_public_port = 443 if public_proto.lower() == "https" else bind_port
+        public_port = int(os.environ.get("A2A_PUBLIC_PORT", str(default_public_port)))
+        app = create_a2a_app(host=public_host, port=public_port, protocol=public_proto)
+        uvicorn.run(app, host="0.0.0.0", port=bind_port)
