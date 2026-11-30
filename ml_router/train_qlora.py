@@ -387,9 +387,16 @@ def run_qlora_training(
             tokenizer.pad_token = tokenizer.eos_token
 
         use_cuda = torch.cuda.is_available()
+        # Hardware-aware precision selection:
+        # `torch.cuda.is_bf16_supported()` can return True via emulation on NVIDIA T4 (sm_75),
+        # causing `trl`'s fused GEMM kernels to crash (`compute capability >= 8.0` required for
+        # native bf16). Checking `get_device_capability(0)[0] >= 8` selects bf16 on L4/A100/H100
+        # and native fp16 on T4 GPUs cleanly!
+        major_cc = torch.cuda.get_device_capability(0)[0] if use_cuda else 0
+        supports_native_bf16 = use_cuda and major_cc >= 8
         compute_dtype = (
             torch.bfloat16
-            if (use_cuda and cfg.bnb_4bit_compute_dtype == "bfloat16" and torch.cuda.is_bf16_supported())
+            if (supports_native_bf16 and cfg.bnb_4bit_compute_dtype == "bfloat16")
             else torch.float16
         )
 

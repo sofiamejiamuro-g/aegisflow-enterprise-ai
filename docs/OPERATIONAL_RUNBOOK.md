@@ -168,6 +168,14 @@ flowchart TD
 
 ---
 
+### Playbook 16: NVIDIA T4 GPU `RuntimeError: gemm input type BFloat16 ... compute capability 8.0 or higher`
+* **Layer:** Layer 1 (GPU Hardware Architecture — Turing `sm_75` vs. Ampere/Ada `sm_80+`).
+* **Observed Failure:** Inside `trl`'s `SFTTrainer` backward pass (`chunked_logprob.py`) on a Colab NVIDIA T4 GPU, training crashed with `RuntimeError: gemm input type at::BFloat16 and output type float is only supported for CUDA devices with compute capability 8.0 or higher`.
+* **Root Cause:** Newer PyTorch builds return `True` from `torch.cuda.is_bf16_supported()` on T4 GPUs via software emulation, even though T4 (`compute capability 7.5`) lacks native BFloat16 Tensor Core GEMM instructions required by fused `trl` kernels.
+* **Resolution:** Gate `bfloat16` strictly on hardware compute capability (`torch.cuda.get_device_capability(0)[0] >= 8`) in [`ml_router/train_qlora.py`](../ml_router/train_qlora.py) — automatically selecting hardware-native **`float16` on T4 (`sm_75`)** and **`bfloat16` on L4/A100/H100 (`sm_80+`)**.
+
+---
+
 ## 4. Quick Diagnostic Commands
 
 ```bash
