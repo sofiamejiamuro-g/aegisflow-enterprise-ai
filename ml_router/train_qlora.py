@@ -26,6 +26,7 @@ Execution Modes:
 """
 
 import argparse
+import inspect
 import json
 import os
 import re
@@ -432,38 +433,50 @@ def run_qlora_training(
         )
 
         # Step 6: Supervised Fine-Tuning via `trl.SFTTrainer` (streams live loss to W&B!)
-        # Guard against `trl` 0.12–0.14 (`max_seq_length`) vs. `trl` 0.15+ (`max_length`) API change
+        # Build version-resilient kwargs across `transformers 4.x/5.x` and `trl 0.12–0.2x+`:
+        # - `transformers 5.x` removed `warmup_ratio` in favor of `warmup_steps`
+        # - `trl 0.15+` renamed `max_seq_length` -> `max_length` and `tokenizer` -> `processing_class`
         adapter_dir.mkdir(parents=True, exist_ok=True)
-        length_kwarg = (
-            {"max_length": cfg.max_seq_length}
-            if "max_length" in SFTConfig.__dataclass_fields__
-            else {"max_seq_length": cfg.max_seq_length}
-        )
-        sft_args = SFTConfig(
-            output_dir=str(adapter_dir / "checkpoints"),
-            num_train_epochs=cfg.num_train_epochs,
-            per_device_train_batch_size=cfg.per_device_train_batch_size,
-            gradient_accumulation_steps=cfg.gradient_accumulation_steps,
-            learning_rate=cfg.learning_rate,
-            lr_scheduler_type="cosine",
-            warmup_ratio=0.1,
-            logging_steps=5,
-            eval_strategy="epoch",
-            save_strategy="epoch",
-            bf16=(compute_dtype == torch.bfloat16 and use_cuda),
-            fp16=(compute_dtype == torch.float16 and use_cuda),
-            seed=cfg.seed,
-            report_to="wandb" if use_wandb else "none",
-            **length_kwarg,
-        )
+        sft_fields = set(SFTConfig.__dataclass_fields__.keys())
+        sft_kwargs: dict[str, Any] = {
+            "output_dir": str(adapter_dir / "checkpoints"),
+            "num_train_epochs": cfg.num_train_epochs,
+            "per_device_train_batch_size": cfg.per_device_train_batch_size,
+            "gradient_accumulation_steps": cfg.gradient_accumulation_steps,
+            "learning_rate": cfg.learning_rate,
+            "lr_scheduler_type": "cosine",
+            "warmup_steps": 10,  # Universally supported across transformers 4.x and 5.x
+            "logging_steps": 5,
+            "save_strategy": "epoch",
+            "bf16": (compute_dtype == torch.bfloat16 and use_cuda),
+            "fp16": (compute_dtype == torch.float16 and use_cuda),
+            "seed": cfg.seed,
+            "report_to": "wandb" if use_wandb else "none",
+        }
+        if "eval_strategy" in sft_fields:
+            sft_kwargs["eval_strategy"] = "epoch"
+        elif "evaluation_strategy" in sft_fields:
+            sft_kwargs["evaluation_strategy"] = "epoch"
+        if "max_length" in sft_fields:
+            sft_kwargs["max_length"] = cfg.max_seq_length
+        elif "max_seq_length" in sft_fields:
+            sft_kwargs["max_seq_length"] = cfg.max_seq_length
 
+        sft_args = SFTConfig(**sft_kwargs)
+
+        trainer_params = inspect.signature(SFTTrainer.__init__).parameters
+        tok_kwarg = (
+            {"processing_class": tokenizer}
+            if "processing_class" in trainer_params
+            else {"tokenizer": tokenizer}
+        )
         trainer = SFTTrainer(
             model=model,
             args=sft_args,
             train_dataset=hf_ds["train"],
             eval_dataset=hf_ds["validation"],
-            processing_class=tokenizer,
             peft_config=peft_config,
+            **tok_kwarg,
         )
         trainer.model.print_trainable_parameters()
         train_output = trainer.train()

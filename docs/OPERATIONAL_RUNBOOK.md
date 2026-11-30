@@ -160,6 +160,14 @@ flowchart TD
 
 ---
 
+### Playbook 15: `transformers 5.x` / `trl` Breaking `SFTConfig` Kwarg (`TypeError: unexpected keyword argument 'warmup_ratio'`)
+* **Layer:** Layer 1 (Open-Source ML SDK Version Drift on Colab GPU Runtimes).
+* **Observed Failure:** Running `ml_router/train_qlora.py --train` on Google Colab T4 GPU passed W&B login, 4-bit NF4 loading, and zero-shot base evaluation, then raised `TypeError: SFTConfig.__init__() got an unexpected keyword argument 'warmup_ratio'`.
+* **Root Cause:** `transformers 5.x` removed the deprecated `warmup_ratio` argument from `TrainingArguments`/`SFTConfig` in favor of `warmup_steps` (and `trl 0.15+` renamed `max_seq_length` → `max_length` and `tokenizer` → `processing_class`).
+* **Resolution:** Replace `warmup_ratio` with universally supported `warmup_steps=10`, and introspect `SFTConfig.__dataclass_fields__` and `inspect.signature(SFTTrainer.__init__)` dynamically in [`ml_router/train_qlora.py`](../ml_router/train_qlora.py) so training runs cleanly across both `transformers 4.x` and `5.x`. Also pin `REPO_DIR = '/content/aegisflow-enterprise-ai'` in `colab_train_qlora.ipynb` so re-running Cell 2 never nests duplicate clone directories.
+
+---
+
 ## 4. Quick Diagnostic Commands
 
 ```bash
