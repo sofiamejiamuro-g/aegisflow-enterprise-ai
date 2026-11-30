@@ -119,7 +119,7 @@ aegisflow-ai-agent/
 │   ├── ARCHITECTURE_AND_CONCEPTS.md   # Architecture Decision Record (20 core patterns, scaling & glossary)
 │   ├── CLOUD_RUN_DEPLOYMENT_GUIDE.md  # Step-by-step CLI guide: Model Armor, Cloud Build & private Cloud Run
 │   ├── ENTERPRISE_VPC_BLUEPRINT.md    # Regulated bank hardening (Shared VPC, PSC, Apigee X, VPC-SC, CMEK)
-│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (14 real GCP/ADK/FastMCP playbooks)
+│   └── OPERATIONAL_RUNBOOK.md         # Field troubleshooting runbook (16 real GCP/ADK/FastMCP/GPU playbooks)
 ├── data/
 │   ├── policies/                      # 6 zero-PII ES/PT/EN financial PDFs + manifest.json catalog
 │   ├── eval_sets/                     # 30-case golden exam + live 10/10 measured `eval_report.json`
@@ -130,7 +130,8 @@ aegisflow-ai-agent/
 ├── ml_router/                         # Module 4 (LAB 04): Open-Source QLoRA Router & Build-vs-Buy Serving
 │   ├── dataset_builder.py             # 630 stratified ES/PT/EN/Spanglish examples -> JSONL & HF DatasetDict
 │   ├── train_qlora.py                 # HF transformers + peft (4-bit NF4 QLoRA) + trl SFTTrainer + W&B
-│   └── benchmark_serving.py           # Self-hosted vLLM (L4 GPU) vs. Gemini Flash Break-Even QPS calculator
+│   ├── benchmark_serving.py           # Self-hosted vLLM (L4 GPU) vs. Gemini Flash Break-Even QPS calculator
+│   └── colab_train_qlora.ipynb        # 1-click Google Colab / Colab Enterprise T4/L4 GPU training notebook
 ├── scripts/                           # Verification, synthetic corpus, benchmarking & GCP deploy/teardown
 │   ├── 01_test_vertex.py              # Vertex AI auth, Gemini 3.8 Flash & embedding connectivity check
 │   ├── 02_generate_policy_pdfs.py     # Reproducible ES/PT/EN tabular policy PDF & manifest generator
@@ -276,10 +277,10 @@ flowchart LR
 | **Policy B: Smart Flash Router (`LOW` Thinking)** | `gemini-3.8-flash` | `0.0%` | **`$2.400`** | **`-85.4%`** |
 | **Policy C: Flash + Explicit Context Cache** | `gemini-3.8-flash` | `73.7%` *(98.2% hit × 75% prefix)* | **`$1.833`** | **`-88.8%`** |
 
-#### Module 4 (LAB 04) — Open-Source QLoRA Router & Build-vs-Buy Serving Economics (`ml_router/`)
+#### Module 4 (LAB 04) — Live GPU-Trained QLoRA Router, W&B & Build-vs-Buy Serving Economics (`ml_router/`)
 
-* **Stratified Multilingual Dataset (`ml_router/dataset_builder.py`):** `630` zero-PII ES/PT/EN/Spanglish financial routing examples (`504` train / `63` val / `63` test, exact `72/9/9` per class across 7 workflow routes, zero leakage) in Hugging Face `messages` chat format.
-* **4-bit NF4 QLoRA Footprint (`ml_router/train_qlora.py --dry-run` on `Qwen/Qwen2.5-1.5B-Instruct`, `r=16`, `alpha=32`):** Trains **`19.61M` parameters (`1.26%`)**, compresses weights **`2.87 GB` FP16 → `0.79 GB` 4-bit NF4 (`3.64×`)**, peak training VRAM **`~2.88 GB`** (fits a single T4 16GB or L4 24GB GPU), streaming live curves & Base-vs-QLoRA tables to **Weights & Biases**.
+* **Live NVIDIA T4 GPU QLoRA Training Verified ([`data/eval_sets/qlora_training_report.json`](data/eval_sets/qlora_training_report.json), [`colab_train_qlora.ipynb`](ml_router/colab_train_qlora.ipynb)):** Fine-tuned **`Qwen/Qwen2.5-1.5B-Instruct`** (`1,543M` params) on `630` stratified ES/PT/EN/Spanglish cases (`504` train / `63` val / `63` test, zero query overlap) using 4-bit NF4 **QLoRA** (`r=16`, `alpha=32`, **`19.61M` = `1.26%` trainable weights**, **`3.64×`** weight compression `2.87 GB → 0.79 GB`, `train_loss = 0.6993`), logged live to **Weights & Biases**.
+* **Measured Base vs. QLoRA Lift (`63` held-out test cases):** Zero-shot base model achieved `100.0%` JSON parse rate but **`0.0%` exact enum accuracy / `0.000` Macro F1** (invented non-standard route strings under the 2-line prompt) → 3-epoch QLoRA achieved **`100.0%` accuracy (`63/63`) and `1.000` Macro F1 across all 7 classes** *(synthetic template benchmark; production rollouts pair this with human-labeled OOD tickets)*.
 * **Build-vs-Buy Break-Even Math (`ml_router/benchmark_serving.py`):** Comparing **2× NVIDIA L4 Multi-Zone HA on GCP (`$1,226.40/mo`)** vs. measured `Gemini 3.8 Flash + Cache` (`$1.833/1k`): exact full-turn offload break-even is **`0.255 QPS` (`~669k turns/month`)** — serverless Gemini wins below break-even (`$241/mo` at `0.05 QPS`), while self-hosted vLLM drops unit cost to **`$0.0933 / 1k`** at `5.0 QPS` (`13.1M turns/mo`).
 
 ---
@@ -308,7 +309,7 @@ flowchart LR
   * [x] 30-case multilingual ES/PT/EN + Spanglish + OWASP + Zero-Trust ACL golden dataset (`data/eval_sets/golden_agent_evals.json`) + live **10/10 PASSED** measured report (`data/eval_sets/eval_report.json`)
   * [x] Two-layer evaluation engine (`eval_observability/evaluator.py`): deterministic invariants + Gemini 3.8 Flash JSON LLM-as-a-Judge + real `tokens_per_sec` + 3-policy FinOps matrix + **Weights & Biases (`--log-wandb`)**
   * [x] Automated GitHub Actions CI merge blocker (`.github/workflows/ci-eval-gate.yml` + `tests/test_eval_harness.py`): `ruff`, 45 offline `pytest` tests, FastMCP/A2A checks & 100% OWASP ingress gate + keyless WIF live eval dispatch
-* **Module 4 (LAB 04) — Open-Source QLoRA Intent Router, W&B & Build-vs-Buy Serving Economics (`ml_router/`) — COMPLETE ✅**
+* **Module 4 (LAB 04) — Open-Source QLoRA Intent Router, W&B & Build-vs-Buy Serving Economics (`ml_router/`) — COMPLETE & LIVE GPU-VERIFIED ✅**
   * [x] Stratified 630-case ES/PT/EN/Spanglish financial routing dataset builder (`ml_router/dataset_builder.py` → JSONL & Hugging Face `DatasetDict`)
   * [x] Real 4-bit NF4 QLoRA fine-tuning pipeline (`ml_router/train_qlora.py`: Hugging Face `transformers`, `peft`, `bitsandbytes`, `trl` `SFTTrainer`, `wandb`, Base-vs-QLoRA Macro F1 evaluation & `$0` CPU `--dry-run`)
   * [x] Self-hosted **vLLM** L4 GPU vs. live measured Gemini 3.8 Flash Break-Even QPS & serving benchmark harness (`ml_router/benchmark_serving.py` + `tests/test_ml_router.py`)
@@ -365,4 +366,4 @@ uvicorn services.agent_orchestrator.app:app --host 0.0.0.0 --port 8080
 > * **Architecture Decisions & Concepts:** [docs/ARCHITECTURE_AND_CONCEPTS.md](docs/ARCHITECTURE_AND_CONCEPTS.md) — 20 architectural patterns covering Contract-First Design, Zero-Trust `restricts`, Multimodal vs. Fixed chunking, MRL embeddings, RRF, Bi-Encoder vs. Cross-Encoder Reranking, Two-Gate Fail-Closed synthesis, `thinking_level` tuning, Regional Affinity Context Caching, FastMCP vs. REST, Legacy Resilience & Full Jitter, Durable HITL, Live Model Armor, Google ADK, A2A v1.0, OpenTelemetry FinOps, Automated CI Eval Gates + W&B, Docker/Cloud Run, Enterprise VPC primer, Quick Engineering Glossary, and **LAB 04 (Hugging Face QLoRA + vLLM Build-vs-Buy Serving Math)**.
 > * **Step-by-Step Cloud Run & Model Armor CLI Guide:** [docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md](docs/CLOUD_RUN_DEPLOYMENT_GUIDE.md) — Complete terminal handbook covering live GCP Model Armor (`aegisflow-guard-v1`), `.gcloudignore` vs. `.dockerignore`, Cloud Build, Artifact Registry, least-privilege IAM, Org Policy (`constraints/run.allowedIngress`), and deploying private Cloud Run services for Web & CXAS.
 > * **Enterprise Production Hardening:** [docs/ENTERPRISE_VPC_BLUEPRINT.md](docs/ENTERPRISE_VPC_BLUEPRINT.md) — Regulated banking topology (Apigee X, Shared VPC, PSC, Cloud Run internal ingress, VPC-SC, Cloud KMS CMEK, Cloud SQL HA, and Terraform reference).
-> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 14 field-tested GCP/Cloudtop/ADK/FastMCP playbooks.
+> * **Operational Runbook:** [docs/OPERATIONAL_RUNBOOK.md](docs/OPERATIONAL_RUNBOOK.md) — 5-layer fault isolation framework, HTTP triage matrix, and 16 field-tested GCP/Cloudtop/ADK/FastMCP/GPU playbooks.

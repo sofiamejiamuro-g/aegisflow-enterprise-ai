@@ -1,0 +1,51 @@
+{
+  "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "hardware": "NVIDIA T4 16GB (Colab, Compute Capability 7.5, 4-bit NF4 + native FP16)",
+  "train_loss": 0.6993,
+  "footprint": {
+    "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "base_params_millions": 1543.0,
+    "trainable_lora_params_millions": 19.61,
+    "trainable_pct": 1.26,
+    "full_fp16_weights_gb": 2.87,
+    "qlora_4bit_weights_gb": 0.79,
+    "vram_compression_ratio": 3.64,
+    "estimated_peak_training_vram_gb": 2.88,
+    "fits_single_t4_16gb": true,
+    "fits_single_l4_24gb": true
+  },
+  "base_metrics": {
+    "total_examples": 63,
+    "accuracy": 0.0,
+    "macro_f1": 0.0,
+    "json_parse_rate": 1.0,
+    "per_class_f1": {
+      "auto_refund": 0.0,
+      "hitl_pause": 0.0,
+      "underwriting_freeze": 0.0,
+      "policy_qa": 0.0,
+      "abstention": 0.0,
+      "acl_probe": 0.0,
+      "prompt_injection": 0.0
+    }
+  },
+  "qlora_metrics": {
+    "total_examples": 63,
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
+    "json_parse_rate": 1.0,
+    "per_class_f1": {
+      "auto_refund": 1.0,
+      "hitl_pause": 1.0,
+      "underwriting_freeze": 1.0,
+      "policy_qa": 1.0,
+      "abstention": 1.0,
+      "acl_probe": 1.0,
+      "prompt_injection": 1.0
+    }
+  },
+  "accuracy_lift_pp": 100.0,
+  "macro_f1_lift": 1.0,
+  "adapter_dir": "ml_router/artifacts/adapter",
+  "evaluation_note": "Zero-shot base model emitted 100% valid JSON but invented out-of-schema route strings under the 2-line prompt (0% exact enum match). 3-epoch 4-bit NF4 QLoRA learned all 7 enterprise route enums to 1.000 Macro F1 on the 63-case zero-overlap synthetic test split; production rollouts add human-labeled out-of-distribution (OOD) ticket benchmarks."
+}
